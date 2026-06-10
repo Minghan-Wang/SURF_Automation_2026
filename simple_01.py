@@ -37,7 +37,7 @@ B1500A_VISA = "GPIB0::10::INSTR"
 SMU_A = 2
 MM_TO_MIL = 39.3701
 
-DIE_PITCH_MILS = 15.748
+DIE_PITCH_MILS = 15.74
 ROW_LABELS = [chr(code) for code in range(ord("A"), ord("Q") + 1)]
 COLUMN_LABELS = list(range(1, 17))
 PAT_CAMERA_INDEX = 0
