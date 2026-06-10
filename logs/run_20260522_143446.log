@@ -1,0 +1,39 @@
+2026-05-22 14:34:46,398 [INFO] main: ============================================================
+2026-05-22 14:34:46,399 [INFO] main: Automated Wafer Chip Testing System Initializing
+2026-05-22 14:34:46,400 [INFO] main: ============================================================
+2026-05-22 14:34:46,401 [INFO] main: Parsing geometrical wafer edge boundary matrix…
+2026-05-22 14:34:46,402 [INFO] main: Die Grid Target Array Layout: 2 columns x 1 rows | 2 testable die footprints found inside exclusion boundaries.
+2026-05-22 14:34:46,403 [INFO] core.prober: Connecting to P200L at 10.186.130.63:4444
+2026-05-22 14:34:46,424 [INFO] core.prober: P200L connected.
+2026-05-22 14:34:46,425 [INFO] instruments.b1500a: Opening VISA resource connection: GPIB0::10::INSTR
+2026-05-22 14:34:46,536 [INFO] instruments.b1500a: B1500A Mainframe Connection Established: Agilent Technologies,B1500A,0,A.06.02.2023.0401
+2026-05-22 14:34:46,538 [INFO] core.sequencer: === Prober setup ===
+2026-05-22 14:34:46,539 [INFO] main: Launching user interface GUI runtime metrics dashboard…
+2026-05-22 14:34:46,607 [INFO] core.sequencer: Prober ID: Micromanipulator,P200L,netProbe P200L Server,1.3.3
+2026-05-22 14:34:46,659 [INFO] core.prober: Already homed – skipping.
+2026-05-22 14:34:46,722 [INFO] core.sequencer: De-activating server-side transformation skews for direct grid tracking.
+2026-05-22 14:34:46,769 [INFO] core.prober: Alignment: False, 0.000000 rad
+2026-05-22 14:34:46,770 [INFO] core.sequencer: === B1500A setup ===
+2026-05-22 14:34:46,776 [INFO] core.sequencer: B1500A IDN verified: Agilent Technologies,B1500A,0,A.06.02.2023.0401
+2026-05-22 14:34:48,780 [INFO] instruments.b1500a: B1500A reset configuration execution complete.
+2026-05-22 14:34:48,781 [INFO] core.sequencer: B1500A instrumentation baseline initialized.
+2026-05-22 14:34:48,782 [INFO] core.sequencer: Starting interactive manual layout alignment sequence...
+2026-05-22 14:34:49,081 [INFO] core.prober: Joystick enabled.
+2026-05-22 14:34:49,142 [INFO] core.prober: NavLock OFF.
+2026-05-22 14:35:38,818 [INFO] core.prober: User origin set to (0.0, 0.0).
+2026-05-22 14:35:38,819 [INFO] core.sequencer: User Origin (0,0) successfully set at current physical coordinate spot.
+2026-05-22 14:35:38,857 [INFO] core.prober: Joystick disabled.
+2026-05-22 14:35:38,929 [INFO] core.prober: NavLock ON.
+2026-05-22 14:35:39,184 [CRITICAL] main: Unhandled runtime exception caught: 'DieMap' object has no attribute 'die_pitch_mils'
+Traceback (most recent call last):
+  File "c:\users\user\desktop\python_codes_etest\automation\main.py", line 151, in _run_sequencer
+    summary = seq.run(callback=on_die_complete)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "c:\users\user\desktop\python_codes_etest\automation\core\sequencer.py", line 133, in run
+    pitch_mils = self.die_map.die_pitch_mils
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: 'DieMap' object has no attribute 'die_pitch_mils'
+2026-05-22 14:35:39,186 [CRITICAL] core.sequencer: EMERGENCY STOP SEQUENCE TRIGGERED!
+2026-05-22 14:35:39,660 [INFO] core.sequencer: Tearing down testing sequence loop structures...
+2026-05-22 14:35:47,489 [INFO] core.prober: Joystick enabled.
+2026-05-22 14:35:47,549 [INFO] core.prober: NavLock OFF.

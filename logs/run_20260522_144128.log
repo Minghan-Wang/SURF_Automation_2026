@@ -1,0 +1,92 @@
+2026-05-22 14:41:28,714 [INFO] main: ============================================================
+2026-05-22 14:41:28,716 [INFO] main: Automated Wafer Chip Testing System Initializing
+2026-05-22 14:41:28,717 [INFO] main: ============================================================
+2026-05-22 14:41:28,717 [INFO] main: Parsing geometrical wafer edge boundary matrix…
+2026-05-22 14:41:28,719 [INFO] main: Die Grid Target Array Layout: 2 columns x 1 rows | 2 testable die footprints found inside exclusion boundaries.
+2026-05-22 14:41:28,720 [INFO] core.prober: Connecting to P200L at 10.186.130.63:4444
+2026-05-22 14:41:28,721 [INFO] core.prober: P200L connected.
+2026-05-22 14:41:28,722 [INFO] instruments.b1500a: Opening VISA resource connection: GPIB0::10::INSTR
+2026-05-22 14:41:28,890 [INFO] instruments.b1500a: B1500A Mainframe Connection Established: Agilent Technologies,B1500A,0,A.06.02.2023.0401
+2026-05-22 14:41:28,892 [INFO] core.sequencer: === Prober setup ===
+2026-05-22 14:41:28,895 [INFO] main: Launching user interface GUI runtime metrics dashboard…
+2026-05-22 14:41:28,961 [INFO] core.sequencer: Prober ID: Micromanipulator,P200L,netProbe P200L Server,1.3.3
+2026-05-22 14:41:29,020 [INFO] core.prober: Already homed – skipping.
+2026-05-22 14:41:29,098 [INFO] core.sequencer: De-activating server-side transformation skews for direct grid tracking.
+2026-05-22 14:41:29,143 [INFO] core.prober: Alignment: False, 0.000000 rad
+2026-05-22 14:41:29,144 [INFO] core.sequencer: === B1500A setup ===
+2026-05-22 14:41:29,150 [INFO] core.sequencer: B1500A IDN verified: Agilent Technologies,B1500A,0,A.06.02.2023.0401
+2026-05-22 14:41:31,153 [INFO] instruments.b1500a: B1500A reset configuration execution complete.
+2026-05-22 14:41:31,154 [INFO] core.sequencer: B1500A instrumentation baseline initialized.
+2026-05-22 14:41:31,154 [INFO] core.sequencer: Starting interactive manual layout alignment sequence...
+2026-05-22 14:41:31,444 [INFO] core.prober: Joystick enabled.
+2026-05-22 14:41:31,522 [INFO] core.prober: NavLock OFF.
+2026-05-22 14:42:13,777 [INFO] core.prober: User origin set to (0.0, 0.0).
+2026-05-22 14:42:13,779 [INFO] core.sequencer: User Origin (0,0) successfully set at current physical coordinate spot.
+2026-05-22 14:42:13,839 [INFO] core.prober: Joystick disabled.
+2026-05-22 14:42:13,929 [INFO] core.prober: NavLock ON.
+2026-05-22 14:42:14,197 [INFO] core.sequencer: === Starting automated test loop: 2 dies ===
+2026-05-22 14:42:14,199 [INFO] core.sequencer: [1/2] Indexing to Die (0,0) -> Relative Incremental Step stride: (dX: 0.000, dY: 0.000) mils
+2026-05-22 14:42:24,596 [INFO] core.sequencer: Executing video pattern alignment check...
+2026-05-22 14:42:24,597 [WARNING] core.sequencer: Vision calibration timed out at die (0,0). Using nominal grid tracking.
+2026-05-22 14:42:25,137 [INFO] instruments.b1500a: Mainframe output relays activated on channels: (3, 2, 4)
+2026-05-22 14:42:25,145 [INFO] instruments.b1500a: Configuring linear staircase sweep matrix: CH3 (0.0V -> 1.0V, 51 steps)
+2026-05-22 14:42:25,191 [INFO] instruments.b1500a: Mainframe measurement profile configured successfully.
+2026-05-22 14:42:25,192 [INFO] instruments.b1500a: Sending trigger signal: Execute Sweep (XE)...
+2026-05-22 14:42:29,098 [INFO] instruments.b1500a: Mainframe reported 51 acquisition elements available inside measurement registers.
+2026-05-22 14:42:59,456 [CRITICAL] main: Unhandled runtime exception caught: exception: access violation reading 0x00000256EFDFA02F
+Traceback (most recent call last):
+  File "c:\users\user\desktop\python_codes_etest\automation\main.py", line 152, in _run_sequencer
+    summary = seq.run(callback=on_die_complete)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "c:\users\user\desktop\python_codes_etest\automation\core\sequencer.py", line 204, in run
+    df = self.b1500a.measure_iv(
+         ^^^^^^^^^^^^^^^^^^^^^^^
+  File "c:\users\user\desktop\python_codes_etest\automation\main.py", line 135, in measure_iv_patched
+    df = original_measure_iv(**kwargs)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "c:\users\user\desktop\python_codes_etest\automation\instruments\b1500a.py", line 254, in measure_iv
+    df = self.run_iv_sweep(drain_ch, drain_ch, steps)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "c:\users\user\desktop\python_codes_etest\automation\instruments\b1500a.py", line 204, in run_iv_sweep
+    wv_raw = self._query(f"WV? {sweep_ch}").strip().split(",")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "c:\users\user\desktop\python_codes_etest\automation\instruments\b1500a.py", line 86, in _query
+    resp = self._inst.query(cmd).strip()
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\User\anaconda3\Lib\site-packages\pyvisa\resources\messagebased.py", line 702, in query
+    return self.read()
+           ^^^^^^^^^^^
+  File "C:\Users\User\anaconda3\Lib\site-packages\pyvisa\resources\messagebased.py", line 521, in read
+    message = self._read_raw().decode(enco)
+              ^^^^^^^^^^^^^^^^
+  File "C:\Users\User\anaconda3\Lib\site-packages\pyvisa\resources\messagebased.py", line 475, in _read_raw
+    chunk, status = self.visalib.read(self.session, size)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\User\anaconda3\Lib\site-packages\pyvisa\ctwrapper\functions.py", line 2339, in read
+    ret = library.viRead(session, buffer, count, byref(return_count))
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+OSError: exception: access violation reading 0x00000256EFDFA02F
+2026-05-22 14:42:59,461 [CRITICAL] core.sequencer: EMERGENCY STOP SEQUENCE TRIGGERED!
+2026-05-22 14:42:59,969 [INFO] core.sequencer: Tearing down testing sequence loop structures...
+2026-05-22 14:43:16,299 [INFO] core.prober: Joystick enabled.
+2026-05-22 14:43:16,365 [INFO] core.prober: NavLock OFF.
+2026-05-22 14:45:07,008 [INFO] main: ============================================================
+2026-05-22 14:45:07,009 [INFO] main: Automated Wafer Chip Testing System Initializing
+2026-05-22 14:45:07,009 [INFO] main: ============================================================
+2026-05-22 14:45:07,010 [INFO] main: Parsing geometrical wafer edge boundary matrix…
+2026-05-22 14:45:07,012 [INFO] main: Die Grid Target Array Layout: 2 columns x 1 rows | 2 testable die footprints found inside exclusion boundaries.
+2026-05-22 14:45:07,013 [INFO] core.prober: Connecting to P200L at 10.186.130.63:4444
+2026-05-22 14:45:07,014 [INFO] core.prober: P200L connected.
+2026-05-22 14:45:07,015 [INFO] instruments.b1500a: Opening VISA resource connection: GPIB0::10::INSTR
+2026-05-22 15:16:25,235 [INFO] main: ============================================================
+2026-05-22 15:16:25,236 [INFO] main: Automated Wafer Chip Testing System Initializing
+2026-05-22 15:16:25,238 [INFO] main: ============================================================
+2026-05-22 15:16:25,239 [INFO] main: Parsing geometrical wafer edge boundary matrix…
+2026-05-22 15:16:25,240 [INFO] main: Die Grid Target Array Layout: 2 columns x 1 rows | 2 testable die footprints found inside exclusion boundaries.
+2026-05-22 15:16:25,242 [INFO] core.prober: Connecting to P200L at 10.186.130.63:4444
+2026-05-22 15:16:25,243 [INFO] core.prober: P200L connected.
+2026-05-22 15:16:25,244 [INFO] instruments.b1500a: Opening VISA resource connection: GPIB0::10::INSTR
+2026-05-22 15:17:43,568 [INFO] core.prober: Connecting to P200L at 10.186.130.63:4444
+2026-05-22 15:17:43,571 [INFO] core.prober: P200L connected.
+2026-05-22 15:17:43,970 [INFO] core.prober: P200L disconnected.
+2026-05-22 15:17:43,971 [INFO] instruments.b1500a: Opening VISA resource connection: GPIB0::10::INSTR

@@ -1,0 +1,56 @@
+2026-05-21 17:17:39,378 [INFO] main: ============================================================
+2026-05-21 17:17:39,380 [INFO] main: Automated Wafer Chip Testing System Initializing
+2026-05-21 17:17:39,380 [INFO] main: ============================================================
+2026-05-21 17:17:39,381 [INFO] main: Parsing geometrical wafer edge boundary matrix…
+2026-05-21 17:17:39,382 [INFO] main: Die Grid Target Array Layout: 2 columns x 1 rows | 2 testable die footprints found inside exclusion boundaries.
+2026-05-21 17:17:39,383 [INFO] core.prober: Connecting to P200L at 10.186.130.63:4444
+2026-05-21 17:17:39,384 [INFO] core.prober: P200L connected.
+2026-05-21 17:17:39,385 [INFO] instruments.b1500a: Opening VISA resource: GPIB0::10::INSTR
+2026-05-21 17:17:39,499 [INFO] instruments.b1500a: B1500A IDN: Agilent Technologies,B1500A,0,A.06.02.2023.0401
+2026-05-21 17:17:39,500 [INFO] core.sequencer: === Prober setup ===
+2026-05-21 17:17:39,501 [INFO] main: Launching user interface GUI runtime metrics dashboard…
+2026-05-21 17:17:39,566 [INFO] core.sequencer: Prober: Micromanipulator,P200L,netProbe P200L Server,1.3.3
+2026-05-21 17:17:39,626 [INFO] core.prober: Already homed – skipping.
+2026-05-21 17:17:39,750 [INFO] core.prober: Z setpoints: up=100 down=150
+2026-05-21 17:17:39,827 [INFO] core.prober: Auto-Z: true false false false
+2026-05-21 17:17:39,828 [INFO] core.sequencer: Die grid alignment angle: 1.7350°
+2026-05-21 17:17:39,874 [INFO] core.prober: Alignment: True, 0.030281 rad
+2026-05-21 17:17:39,905 [INFO] core.prober: Joystick disabled.
+2026-05-21 17:17:40,022 [INFO] core.prober: NavLock ON.
+2026-05-21 17:17:40,023 [INFO] core.sequencer: Prober setup complete.
+2026-05-21 17:17:40,024 [INFO] core.sequencer: === B1500A setup ===
+2026-05-21 17:17:40,030 [INFO] core.sequencer: B1500A: Agilent Technologies,B1500A,0,A.06.02.2023.0401
+2026-05-21 17:17:42,035 [INFO] instruments.b1500a: B1500A reset complete.
+2026-05-21 17:17:42,035 [INFO] core.sequencer: B1500A setup complete.
+2026-05-21 17:17:42,037 [INFO] core.sequencer: Moving to first die at absolute coordinates (970.322, 1862.399) mils …
+2026-05-21 17:17:43,542 [INFO] core.prober: Arrived at (-1147.0708, 7676.9104, 150.0)
+2026-05-21 17:18:08,539 [INFO] main: Dashboard interface window closed. Finalizing background thread synchronization…
+2026-05-21 17:18:13,549 [INFO] core.prober: P200L disconnected.
+2026-05-21 17:18:13,553 [INFO] instruments.b1500a: B1500A disconnected.
+2026-05-21 17:18:13,554 [INFO] main: All instrumentation connections released cleanly.
+2026-05-21 17:18:20,804 [INFO] main: ============================================================
+2026-05-21 17:18:20,806 [INFO] main: Automated Wafer Chip Testing System Initializing
+2026-05-21 17:18:20,806 [INFO] main: ============================================================
+2026-05-21 17:18:20,807 [INFO] main: Parsing geometrical wafer edge boundary matrix…
+2026-05-21 17:18:20,809 [INFO] main: Die Grid Target Array Layout: 2 columns x 1 rows | 2 testable die footprints found inside exclusion boundaries.
+2026-05-21 17:18:20,811 [INFO] core.prober: Connecting to P200L at 10.186.130.63:4444
+2026-05-21 17:18:20,812 [INFO] core.prober: P200L connected.
+2026-05-21 17:18:20,813 [INFO] instruments.b1500a: Opening VISA resource: GPIB0::10::INSTR
+2026-05-21 17:18:20,833 [INFO] instruments.b1500a: B1500A IDN: Agilent Technologies,B1500A,0,A.06.02.2023.0401
+2026-05-21 17:18:20,834 [INFO] core.sequencer: === Prober setup ===
+2026-05-21 17:18:20,835 [INFO] main: Launching user interface GUI runtime metrics dashboard…
+2026-05-21 17:18:20,883 [INFO] core.sequencer: Prober: Micromanipulator,P200L,netProbe P200L Server,1.3.3
+2026-05-21 17:18:20,942 [INFO] core.prober: Already homed – skipping.
+2026-05-21 17:18:21,060 [INFO] core.prober: Z setpoints: up=100 down=150
+2026-05-21 17:18:21,121 [INFO] core.prober: Auto-Z: true false false false
+2026-05-21 17:18:21,126 [INFO] core.sequencer: Die grid alignment angle: 1.7350°
+2026-05-21 17:18:21,151 [INFO] core.prober: Alignment: True, 0.030281 rad
+2026-05-21 17:18:21,181 [INFO] core.prober: Joystick disabled.
+2026-05-21 17:18:21,246 [INFO] core.prober: NavLock ON.
+2026-05-21 17:18:21,248 [INFO] core.sequencer: Prober setup complete.
+2026-05-21 17:18:21,249 [INFO] core.sequencer: === B1500A setup ===
+2026-05-21 17:18:21,254 [INFO] core.sequencer: B1500A: Agilent Technologies,B1500A,0,A.06.02.2023.0401
+2026-05-21 17:18:23,259 [INFO] instruments.b1500a: B1500A reset complete.
+2026-05-21 17:18:23,259 [INFO] core.sequencer: B1500A setup complete.
+2026-05-21 17:18:23,260 [INFO] core.sequencer: Moving to first die at absolute coordinates (970.322, 1862.399) mils …
+2026-05-21 17:18:24,783 [INFO] core.prober: Arrived at (-1147.0708, 7676.9104, 150.0)

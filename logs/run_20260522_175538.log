@@ -1,0 +1,111 @@
+2026-05-22 17:55:38,375 [INFO] main: ============================================================
+2026-05-22 17:55:38,375 [INFO] main: Automated Wafer Chip Testing System Initializing
+2026-05-22 17:55:38,379 [INFO] main: ============================================================
+2026-05-22 17:55:38,379 [INFO] main: Parsing geometrical wafer edge boundary matrix…
+2026-05-22 17:55:38,379 [INFO] main: Die Grid Target Array Layout: 2 columns x 1 rows | 2 testable die footprints found inside exclusion boundaries.
+2026-05-22 17:55:38,379 [INFO] core.prober: Connecting to P200L at 10.186.130.63:4444
+2026-05-22 17:55:38,379 [INFO] core.prober: P200L connected.
+2026-05-22 17:55:38,379 [INFO] instruments.b1500a: Opening VISA resource connection: GPIB0::10::INSTR
+2026-05-22 17:55:38,562 [INFO] instruments.b1500a: B1500A Mainframe Connection Established: Agilent Technologies,B1500A,0,A.06.02.2023.0401
+2026-05-22 17:55:38,565 [INFO] core.sequencer: === Prober Setup ===
+2026-05-22 17:55:38,567 [INFO] main: Launching user interface GUI runtime metrics dashboard…
+2026-05-22 17:55:38,626 [INFO] core.sequencer: Connected to: Micromanipulator,P200L,netProbe P200L Server,1.3.3
+2026-05-22 17:55:38,692 [INFO] core.prober: Already homed – skipping.
+2026-05-22 17:55:38,718 [INFO] core.prober: Alignment: False, 0.000000 rad
+2026-05-22 17:55:38,718 [INFO] core.sequencer: Generating netProbe native Sub-Site List file: C:\Users\User\Desktop\Python_Codes_eTest\automation\data\loop_10steps.csv
+2026-05-22 17:55:38,718 [INFO] core.sequencer: Sub-Site List configuration profile compiled successfully.
+2026-05-22 17:55:39,168 [INFO] core.prober: Joystick enabled.
+2026-05-22 17:55:39,276 [INFO] core.prober: NavLock OFF.
+2026-05-22 17:55:47,325 [INFO] core.prober: User origin set to (0.0, 0.0).
+2026-05-22 17:55:47,325 [INFO] core.sequencer: User Origin (0,0) successfully locked on primary die pad.
+2026-05-22 17:55:47,355 [INFO] core.prober: Joystick disabled.
+2026-05-22 17:55:47,419 [INFO] core.prober: NavLock ON.
+2026-05-22 17:55:47,427 [INFO] core.sequencer: EXECUTING STEP SEQUENCE TRACK [1 / 10]
+2026-05-22 17:55:47,428 [INFO] core.sequencer: Step 1: Aligned at taught user origin. Staying in place.
+2026-05-22 17:55:47,428 [INFO] core.sequencer: 3. Executing video pattern alignment 'Correct' check...
+2026-05-22 17:55:47,431 [WARNING] core.sequencer: Vision calibration timed out at step 1. Utilizing nominal coordinate point.
+2026-05-22 17:55:47,431 [INFO] core.sequencer: 4. Dropping platen via Index DOWN (:PRB:DN)
+2026-05-22 17:55:47,684 [INFO] core.sequencer: Step [1/10] active. Holding device contact for data collection simulation...
+2026-05-22 17:55:49,689 [INFO] core.sequencer: EXECUTING STEP SEQUENCE TRACK [2 / 10]
+2026-05-22 17:55:49,692 [INFO] core.sequencer: 1. Lifting platen via Index UP (:PRB:UP)
+2026-05-22 17:55:50,035 [INFO] core.sequencer: 2. Indexing strictly to the right by 10.0 mils
+2026-05-22 17:55:51,102 [INFO] core.sequencer: 3. Executing video pattern alignment 'Correct' check...
+2026-05-22 17:55:51,102 [WARNING] core.sequencer: Vision calibration timed out at step 2. Utilizing nominal coordinate point.
+2026-05-22 17:55:51,102 [INFO] core.sequencer: 4. Dropping platen via Index DOWN (:PRB:DN)
+2026-05-22 17:55:51,338 [INFO] core.sequencer: Step [2/10] active. Holding device contact for data collection simulation...
+2026-05-22 17:55:53,342 [INFO] core.sequencer: EXECUTING STEP SEQUENCE TRACK [3 / 10]
+2026-05-22 17:55:53,342 [INFO] core.sequencer: 1. Lifting platen via Index UP (:PRB:UP)
+2026-05-22 17:55:53,688 [INFO] core.sequencer: 2. Indexing strictly to the right by 10.0 mils
+2026-05-22 17:55:54,725 [INFO] core.sequencer: 3. Executing video pattern alignment 'Correct' check...
+2026-05-22 17:55:54,726 [WARNING] core.sequencer: Vision calibration timed out at step 3. Utilizing nominal coordinate point.
+2026-05-22 17:55:54,727 [INFO] core.sequencer: 4. Dropping platen via Index DOWN (:PRB:DN)
+2026-05-22 17:55:54,966 [INFO] core.sequencer: Step [3/10] active. Holding device contact for data collection simulation...
+2026-05-22 17:55:56,968 [INFO] core.sequencer: EXECUTING STEP SEQUENCE TRACK [4 / 10]
+2026-05-22 17:55:56,973 [INFO] core.sequencer: 1. Lifting platen via Index UP (:PRB:UP)
+2026-05-22 17:55:57,318 [INFO] core.sequencer: 2. Indexing strictly to the right by 10.0 mils
+2026-05-22 17:55:58,358 [INFO] core.sequencer: 3. Executing video pattern alignment 'Correct' check...
+2026-05-22 17:55:58,358 [WARNING] core.sequencer: Vision calibration timed out at step 4. Utilizing nominal coordinate point.
+2026-05-22 17:55:58,358 [INFO] core.sequencer: 4. Dropping platen via Index DOWN (:PRB:DN)
+2026-05-22 17:55:58,588 [INFO] core.sequencer: Step [4/10] active. Holding device contact for data collection simulation...
+2026-05-22 17:56:00,591 [INFO] core.sequencer: EXECUTING STEP SEQUENCE TRACK [5 / 10]
+2026-05-22 17:56:00,591 [INFO] core.sequencer: 1. Lifting platen via Index UP (:PRB:UP)
+2026-05-22 17:56:00,924 [INFO] core.sequencer: 2. Indexing strictly to the right by 10.0 mils
+2026-05-22 17:56:01,986 [INFO] core.sequencer: 3. Executing video pattern alignment 'Correct' check...
+2026-05-22 17:56:01,986 [WARNING] core.sequencer: Vision calibration timed out at step 5. Utilizing nominal coordinate point.
+2026-05-22 17:56:01,990 [INFO] core.sequencer: 4. Dropping platen via Index DOWN (:PRB:DN)
+2026-05-22 17:56:02,236 [INFO] core.sequencer: Step [5/10] active. Holding device contact for data collection simulation...
+2026-05-22 17:56:04,241 [INFO] core.sequencer: EXECUTING STEP SEQUENCE TRACK [6 / 10]
+2026-05-22 17:56:04,242 [INFO] core.sequencer: 1. Lifting platen via Index UP (:PRB:UP)
+2026-05-22 17:56:04,593 [INFO] core.sequencer: 2. Indexing strictly to the right by 10.0 mils
+2026-05-22 17:56:05,653 [INFO] core.sequencer: 3. Executing video pattern alignment 'Correct' check...
+2026-05-22 17:56:05,653 [WARNING] core.sequencer: Vision calibration timed out at step 6. Utilizing nominal coordinate point.
+2026-05-22 17:56:05,653 [INFO] core.sequencer: 4. Dropping platen via Index DOWN (:PRB:DN)
+2026-05-22 17:56:05,884 [INFO] core.sequencer: Step [6/10] active. Holding device contact for data collection simulation...
+2026-05-22 17:56:07,887 [INFO] core.sequencer: EXECUTING STEP SEQUENCE TRACK [7 / 10]
+2026-05-22 17:56:07,890 [INFO] core.sequencer: 1. Lifting platen via Index UP (:PRB:UP)
+2026-05-22 17:56:08,223 [INFO] core.sequencer: 2. Indexing strictly to the right by 10.0 mils
+2026-05-22 17:56:09,269 [INFO] core.sequencer: 3. Executing video pattern alignment 'Correct' check...
+2026-05-22 17:56:09,269 [WARNING] core.sequencer: Vision calibration timed out at step 7. Utilizing nominal coordinate point.
+2026-05-22 17:56:09,269 [INFO] core.sequencer: 4. Dropping platen via Index DOWN (:PRB:DN)
+2026-05-22 17:56:09,520 [INFO] core.sequencer: Step [7/10] active. Holding device contact for data collection simulation...
+2026-05-22 17:56:11,523 [INFO] core.sequencer: EXECUTING STEP SEQUENCE TRACK [8 / 10]
+2026-05-22 17:56:11,525 [INFO] core.sequencer: 1. Lifting platen via Index UP (:PRB:UP)
+2026-05-22 17:56:11,860 [INFO] core.sequencer: 2. Indexing strictly to the right by 10.0 mils
+2026-05-22 17:56:12,899 [INFO] core.sequencer: 3. Executing video pattern alignment 'Correct' check...
+2026-05-22 17:56:12,899 [WARNING] core.sequencer: Vision calibration timed out at step 8. Utilizing nominal coordinate point.
+2026-05-22 17:56:12,899 [INFO] core.sequencer: 4. Dropping platen via Index DOWN (:PRB:DN)
+2026-05-22 17:56:13,137 [INFO] core.sequencer: Step [8/10] active. Holding device contact for data collection simulation...
+2026-05-22 17:56:15,141 [INFO] core.sequencer: EXECUTING STEP SEQUENCE TRACK [9 / 10]
+2026-05-22 17:56:15,144 [INFO] core.sequencer: 1. Lifting platen via Index UP (:PRB:UP)
+2026-05-22 17:56:15,485 [INFO] core.sequencer: 2. Indexing strictly to the right by 10.0 mils
+2026-05-22 17:56:16,543 [INFO] core.sequencer: 3. Executing video pattern alignment 'Correct' check...
+2026-05-22 17:56:16,545 [WARNING] core.sequencer: Vision calibration timed out at step 9. Utilizing nominal coordinate point.
+2026-05-22 17:56:16,545 [INFO] core.sequencer: 4. Dropping platen via Index DOWN (:PRB:DN)
+2026-05-22 17:56:16,786 [INFO] core.sequencer: Step [9/10] active. Holding device contact for data collection simulation...
+2026-05-22 17:56:18,790 [INFO] core.sequencer: EXECUTING STEP SEQUENCE TRACK [10 / 10]
+2026-05-22 17:56:18,792 [INFO] core.sequencer: 1. Lifting platen via Index UP (:PRB:UP)
+2026-05-22 17:56:19,135 [INFO] core.sequencer: 2. Indexing strictly to the right by 10.0 mils
+2026-05-22 17:56:20,192 [INFO] core.sequencer: 3. Executing video pattern alignment 'Correct' check...
+2026-05-22 17:56:20,196 [WARNING] core.sequencer: Vision calibration timed out at step 10. Utilizing nominal coordinate point.
+2026-05-22 17:56:20,196 [INFO] core.sequencer: 4. Dropping platen via Index DOWN (:PRB:DN)
+2026-05-22 17:56:20,441 [INFO] core.sequencer: Step [10/10] active. Holding device contact for data collection simulation...
+2026-05-22 17:56:22,685 [INFO] core.sequencer: === 10-Step Mechanical Task Successfully Completed ===
+2026-05-22 17:56:22,685 [INFO] main: Test complete. Summary spreadsheet saved to: data/debug_subsite_run.csv
+2026-05-22 17:56:22,688 [WARNING] main: No valid automated die data entries were compiled during this loop.
+2026-05-22 18:14:58,995 [INFO] main: Dashboard interface window closed. Finalizing background thread synchronization…
+2026-05-22 18:14:58,995 [INFO] core.prober: P200L disconnected.
+2026-05-22 18:14:59,105 [INFO] instruments.b1500a: B1500A interface bus disconnected safely.
+2026-05-22 18:14:59,105 [INFO] main: All instrumentation connections released cleanly.
+2026-05-24 15:44:14,328 [INFO] main: ============================================================
+2026-05-24 15:44:14,329 [INFO] main: Automated Wafer Chip Testing System Initializing
+2026-05-24 15:44:14,330 [INFO] main: ============================================================
+2026-05-24 15:44:14,330 [INFO] main: Parsing geometrical wafer edge boundary matrix…
+2026-05-24 15:44:14,377 [INFO] main: Die Grid Target Array Layout: 89 columns x 66 rows | 5874 testable die footprints found inside exclusion boundaries.
+2026-05-24 15:44:14,377 [INFO] core.prober: Connecting to P200L at 10.186.130.63:4444
+2026-05-24 15:44:14,379 [INFO] core.prober: P200L connected.
+2026-05-24 15:44:14,379 [INFO] instruments.b1500a: Opening VISA resource connection: GPIB0::10::INSTR
+2026-05-24 15:45:16,689 [INFO] core.prober: Connecting to P200L at 10.186.130.63:4444
+2026-05-24 15:45:16,691 [INFO] core.prober: P200L connected.
+2026-05-24 15:45:16,765 [INFO] core.prober: P200L disconnected.
+2026-05-24 15:45:16,766 [INFO] instruments.b1500a: Opening VISA resource connection: GPIB0::10::INSTR
+2026-05-24 15:45:16,974 [INFO] instruments.b1500a: B1500A interface bus disconnected safely.

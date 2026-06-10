@@ -1,0 +1,33 @@
+2026-05-21 14:37:08,089 [INFO] main: ============================================================
+2026-05-21 14:37:08,091 [INFO] main: Automated Wafer Chip Testing System
+2026-05-21 14:37:08,091 [INFO] main: ============================================================
+2026-05-21 14:37:08,092 [INFO] main: Building die map …
+2026-05-21 14:37:08,094 [INFO] main: Die map: 2 cols × 1 rows, 2 testable dies.
+2026-05-21 14:37:08,095 [INFO] core.prober: Connecting to P200L at 10.186.130.63:4444
+2026-05-21 14:37:08,111 [INFO] core.prober: P200L connected.
+2026-05-21 14:37:08,112 [INFO] instruments.b1500a: Opening VISA resource: GPIB0::10::INSTR
+2026-05-21 14:37:08,132 [INFO] instruments.b1500a: B1500A IDN: Agilent Technologies,B1500A,0,A.06.02.2023.0401
+2026-05-21 14:37:08,133 [INFO] core.sequencer: === Prober setup ===
+2026-05-21 14:37:08,135 [INFO] main: Launching GUI dashboard …
+2026-05-21 14:37:08,259 [INFO] core.sequencer: Prober: Micromanipulator,P200L,netProbe P200L Server,1.3.3
+2026-05-21 14:37:08,260 [INFO] core.prober: Homing all axes …
+2026-05-21 14:37:18,324 [CRITICAL] main: Unhandled error: timed out
+Traceback (most recent call last):
+  File "c:\users\user\desktop\python_codes_etest\automation\main.py", line 102, in _run_sequencer
+    seq.setup_prober()
+  File "c:\users\user\desktop\python_codes_etest\automation\core\sequencer.py", line 85, in setup_prober
+    self.prober.home_all()
+  File "c:\users\user\desktop\python_codes_etest\automation\core\prober.py", line 139, in home_all
+    self._transaction(":PRB:HO:ALL")
+  File "c:\users\user\desktop\python_codes_etest\automation\core\prober.py", line 113, in _transaction
+    line = self._recv_line()
+           ^^^^^^^^^^^^^^^^^
+  File "c:\users\user\desktop\python_codes_etest\automation\core\prober.py", line 94, in _recv_line
+    ch = self._sock.recv(1)
+         ^^^^^^^^^^^^^^^^^^
+TimeoutError: timed out
+2026-05-21 14:37:18,329 [CRITICAL] core.sequencer: EMERGENCY STOP triggered!
+2026-05-21 14:37:28,343 [ERROR] core.sequencer:   Prober stop failed: timed out
+2026-05-21 14:37:28,346 [INFO] core.sequencer: Tearing down …
+2026-05-21 14:37:34,222 [WARNING] core.sequencer: Teardown warning: P200L command aborted: ':PRB:UP'
+2026-05-21 14:37:34,223 [INFO] core.sequencer: Teardown complete. Joystick re-enabled.
