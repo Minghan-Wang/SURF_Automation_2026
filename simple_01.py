@@ -332,6 +332,7 @@ def execute_iv_sweep(b1500, file_prefix: str) -> None:
     b1500.write(f"CN {SMU_A}")
     b1500.write("FMT 21")
     b1500.write(f"WV {int(SMU_A)},1,0,0,0.5,30,10E-6")
+    # WV chnum,mode,range,start,stop,step[,Icomp[,Pcomp], 1um current compliance
 
     print(f"[B1500A]: Triggering analog staircase sweep on SMU {SMU_A}...")
     b1500.write("XE")
@@ -586,7 +587,8 @@ def main() -> None:
             print("-" * 60)
 
             if site.index > 1:
-                send_prober_command(":PRB:UP")
+                # send_prober_command(":PRB:UP")
+                send_prober_command(":PRB:MOV:ZRE -19.685")  
                 time.sleep(2.0)
 
                 if not pattern_taught:
@@ -602,7 +604,8 @@ def main() -> None:
 
                 correct_position_with_pattern()
 
-                send_prober_command(":PRB:DN")
+                # send_prober_command(":PRB:DN")  
+                send_prober_command(":PRB:MOV:ZRE 19.685")  
                 time.sleep(1.5)
 
             print(f"4. Triggering test mode {mode}...")
@@ -613,7 +616,10 @@ def main() -> None:
             time.sleep(0.5)
 
         print("\nAll serpentine chip locations tested successfully!")
-        send_prober_command(":PRB:UP")
+        # send_prober_command(":PRB:UP")
+        send_prober_command(":PRB:MOV:ZRE -19.685") # move the probe to a higher place so that teach and correct
+        # can be more  accurate
+        
 
     except Exception as runtime_fault:
         print(f"\n[EXECUTION ABORTED]: {runtime_fault}")
