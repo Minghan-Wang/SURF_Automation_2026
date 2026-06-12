@@ -37,11 +37,11 @@ B1500A_VISA = "GPIB0::10::INSTR"
 SMU_A = 2
 MM_TO_MIL = 39.3701
 
-DIE_PITCH_MILS = 15.74
+DIE_PITCH_MILS = 15.748
 ROW_LABELS = [chr(code) for code in range(ord("A"), ord("Q") + 1)]
 COLUMN_LABELS = list(range(1, 17))
 PAT_CAMERA_INDEX = 0
-PAT_MATCH_THRESHOLD = 0.80
+PAT_MATCH_THRESHOLD = 0.70
 NETPROBE_TEMPLATE_CAPTURE_PATH = os.environ.get(
     "P200L_TEMPLATE_CAPTURE_PATH",
     "C:/netProbe7/RRAM_first_live_taught_template.png",
@@ -78,6 +78,7 @@ class DieSite:
     index: int
     dx_mils: float
     dy_mils: float
+    starts_row: bool
 
     @property
     def label(self) -> str:
@@ -109,6 +110,7 @@ def build_serpentine_route(row_step_mils: float) -> list[DieSite]:
                     index=len(route) + 1,
                     dx_mils=dx,
                     dy_mils=dy,
+                    starts_row=(column == columns[0]),
                 )
             )
             previous_x = x
@@ -332,7 +334,6 @@ def execute_iv_sweep(b1500, file_prefix: str) -> None:
     b1500.write(f"CN {SMU_A}")
     b1500.write("FMT 21")
     b1500.write(f"WV {int(SMU_A)},1,0,0,0.5,30,10E-6")
-    # WV chnum,mode,range,start,stop,step[,Icomp[,Pcomp], 1um current compliance
 
     print(f"[B1500A]: Triggering analog staircase sweep on SMU {SMU_A}...")
     b1500.write("XE")
@@ -487,7 +488,7 @@ def execute_transient_sampling(b1500, file_prefix: str) -> None:
     print(f" -> [SUCCESS]: Exported data files for {file_prefix}")
 
 
-def choose_runtime_options() -> tuple[str, float]:
+def choose_runtime_options() -> tuple[str, float, bool]:
     global ACTIVE_PROBER_IP, DIE_PITCH_MILS, PAT_ROUTER_PORT, PAT_ENDPOINT_PORT
 
     pitch_input = input(f"Enter Die Pitch in MILS (Default={DIE_PITCH_MILS}): ").strip()
@@ -518,31 +519,41 @@ def choose_runtime_options() -> tuple[str, float]:
     if mode not in {"1", "2"}:
         mode = "1"
 
+    pattern_input = input(
+        "Enable PAT camera teach/correct? [Y/n] (choose n for mechanical-only stepping): "
+    ).strip().lower()
+    use_pattern_matching = pattern_input not in {"n", "no", "0", "false"}
+
     print("\nSelect Active Network Routing Path for P200L Server:")
     print(f"  [1] Dedicated Direct Link-Local Interface (Target Address: {IP_DIRECT})")
     print(f"  [2] Lab Subnet Workstation IP Routing Mode (Target Address: {IP_NETWORK})")
     selection = input("Select Destination Profile Indicator [1 or 2] (Default=1): ").strip()
     ACTIVE_PROBER_IP = IP_NETWORK if selection == "2" else IP_DIRECT
 
-    pat_port_input = input(
-        f"Enter netProbe Router/Video TCP port for PAT commands (Default={PAT_ROUTER_PORT}; "
-        "do not use multicast 6668): "
-    ).strip()
-    if pat_port_input:
-        try:
-            PAT_ROUTER_PORT = int(pat_port_input)
-            PAT_ENDPOINT_PORT = PAT_ROUTER_PORT
-        except ValueError:
-            print("Invalid PAT port input; using default.")
+    if use_pattern_matching:
+        pat_port_input = input(
+            f"Enter netProbe Router/Video TCP port for PAT commands (Default={PAT_ROUTER_PORT}; "
+            "do not use multicast 6668): "
+        ).strip()
+        if pat_port_input:
+            try:
+                PAT_ROUTER_PORT = int(pat_port_input)
+                PAT_ENDPOINT_PORT = PAT_ROUTER_PORT
+            except ValueError:
+                print("Invalid PAT port input; using default.")
 
     print(f" -> Live Prober Pipeline Endpoint locked on: {ACTIVE_PROBER_IP}\n")
-    print(f" -> Motion port: {PROBER_PORT}; preferred PAT/Video Router port: {PAT_ROUTER_PORT}\n")
+    print(f" -> Motion port: {PROBER_PORT}")
+    if use_pattern_matching:
+        print(f" -> PAT teach/correct enabled; preferred PAT/Video Router port: {PAT_ROUTER_PORT}\n")
+    else:
+        print(" -> PAT teach/correct disabled; mechanical-only stepping mode\n")
     print(
         f" -> Serpentine route: {len(ROW_LABELS)} rows x {len(COLUMN_LABELS)} columns "
         f"= {len(ROW_LABELS) * len(COLUMN_LABELS)} dies"
     )
     print(f" -> Column pitch: {DIE_PITCH_MILS:.4f} mil; row step: {row_step_mils:.4f} mil\n")
-    return mode, row_step_mils
+    return mode, row_step_mils, use_pattern_matching
 
 
 def main() -> None:
@@ -550,7 +561,7 @@ def main() -> None:
     print("Automated Multi-Die Indexing & Parametric Test Loop")
     print("=" * 60)
 
-    mode, row_step_mils = choose_runtime_options()
+    mode, row_step_mils, use_pattern_matching = choose_runtime_options()
 
     rm = pyvisa.ResourceManager()
     try:
@@ -570,11 +581,11 @@ def main() -> None:
         send_prober_command("*IDN?")
         send_prober_command(":JOY:DISABLE true")
 
-        detect_pat_endpoint()
+        if use_pattern_matching:
+            detect_pat_endpoint()
 
         current_dir = os.getcwd()
         template_path = os.path.join(current_dir, DATA_DIR, "RRAM_correct_template.png").replace("\\", "/")
-        pattern_taught = False
         route = build_serpentine_route(row_step_mils)
 
         for site in route:
@@ -588,12 +599,17 @@ def main() -> None:
 
             if site.index > 1:
                 # send_prober_command(":PRB:UP")
-                send_prober_command(":PRB:MOV:ZRE -19.685")  
+                send_prober_command(":PRB:MOV:ZRE -19.685")
                 time.sleep(2.0)
 
-                if not pattern_taught:
+                previous_site = route[site.index - 2]
+                if (
+                    use_pattern_matching
+                    and previous_site.row == ROW_LABELS[0]
+                    and previous_site.column == COLUMN_LABELS[0]
+                ):
+                    print("Teaching first row template after A01 measurement and probe-up...")
                     initialize_pattern_matching(template_path)
-                    pattern_taught = True
 
                 print(
                     f"Moving from previous die to {site.label}: "
@@ -602,10 +618,17 @@ def main() -> None:
                 send_prober_command(f":PRB:MOV:XYRE {site.dx_mils:.4f} {site.dy_mils:.4f}")
                 time.sleep(1.2)
 
-                correct_position_with_pattern()
+                if use_pattern_matching:
+                    correct_position_with_pattern()
+                else:
+                    print("PAT correction disabled; using mechanical index position only.")
 
-                # send_prober_command(":PRB:DN")  
-                send_prober_command(":PRB:MOV:ZRE 19.685")  
+                if use_pattern_matching and site.starts_row and site.row != ROW_LABELS[0]:
+                    print(f"Teaching new row template at row {site.row} start die {site.label}...")
+                    initialize_pattern_matching(template_path)
+
+                # send_prober_command(":PRB:DN")
+                send_prober_command(":PRB:MOV:ZRE 19.685")
                 time.sleep(1.5)
 
             print(f"4. Triggering test mode {mode}...")
@@ -617,9 +640,7 @@ def main() -> None:
 
         print("\nAll serpentine chip locations tested successfully!")
         # send_prober_command(":PRB:UP")
-        send_prober_command(":PRB:MOV:ZRE -19.685") # move the probe to a higher place so that teach and correct
-        # can be more  accurate
-        
+        send_prober_command(":PRB:MOV:ZRE -19.685")
 
     except Exception as runtime_fault:
         print(f"\n[EXECUTION ABORTED]: {runtime_fault}")
