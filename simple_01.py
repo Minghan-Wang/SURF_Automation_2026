@@ -36,12 +36,17 @@ PAT_ENDPOINT_PORT = PAT_ROUTER_PORT
 B1500A_VISA = "GPIB0::10::INSTR"
 SMU_A = 2
 MM_TO_MIL = 39.3701
+IV_SWEEP_MODE = 3  # 1 = single linear, 3 = double linear: start -> stop -> start, pg 569
+IV_START_V = 0.0
+IV_STOP_V = 0.5
+IV_STEPS = 30
+IV_COMPLIANCE_A = 10E-6
 
 DIE_PITCH_MILS = 15.748
 ROW_LABELS = [chr(code) for code in range(ord("A"), ord("Q") + 1)]
 COLUMN_LABELS = list(range(1, 17))
 PAT_CAMERA_INDEX = 0
-PAT_MATCH_THRESHOLD = 0.70
+PAT_MATCH_THRESHOLD = 0.50
 NETPROBE_TEMPLATE_CAPTURE_PATH = os.environ.get(
     "P200L_TEMPLATE_CAPTURE_PATH",
     "C:/netProbe7/RRAM_first_live_taught_template.png",
@@ -117,6 +122,15 @@ def build_serpentine_route(row_step_mils: float) -> list[DieSite]:
             previous_y = y
 
     return route
+
+
+def format_elapsed(seconds: float) -> str:
+    total_seconds = int(round(seconds))
+    hours, remainder = divmod(total_seconds, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return f"{hours:d}h {minutes:02d}m {secs:02d}s"
+    return f"{minutes:d}m {secs:02d}s"
 
 
 def _strip_status_codes(text: str) -> str:
@@ -323,6 +337,16 @@ def correct_position_with_pattern() -> bool:
     return True
 
 
+def build_iv_voltage_axis(num_points: int) -> list[float]:
+    if IV_SWEEP_MODE in {3, 4} and num_points > IV_STEPS:
+        forward_count = (num_points + 1) // 2
+        reverse_count = num_points - forward_count
+        forward = np.linspace(IV_START_V, IV_STOP_V, forward_count)
+        reverse = np.linspace(IV_STOP_V, IV_START_V, reverse_count + 1)[1:]
+        return list(np.concatenate([forward, reverse]))
+    return list(np.linspace(IV_START_V, IV_STOP_V, num_points))
+
+
 def execute_iv_sweep(b1500, file_prefix: str) -> None:
     print(f"\n--- [B1500A]: Starting single-SMU execute_iv_sweep sequence for {file_prefix} ---")
     b1500.clear()
@@ -333,9 +357,13 @@ def execute_iv_sweep(b1500, file_prefix: str) -> None:
     b1500.write(f"CMM {SMU_A},0")
     b1500.write(f"CN {SMU_A}")
     b1500.write("FMT 21")
-    b1500.write(f"WV {int(SMU_A)},1,0,0,0.5,30,10E-6")
+    b1500.write(
+        f"WV {int(SMU_A)},{IV_SWEEP_MODE},0,{IV_START_V},{IV_STOP_V},"
+        f"{IV_STEPS},{IV_COMPLIANCE_A}"
+    )
 
-    print(f"[B1500A]: Triggering analog staircase sweep on SMU {SMU_A}...")
+    sweep_name = "double" if IV_SWEEP_MODE in {3, 4} else "single"
+    print(f"[B1500A]: Triggering {sweep_name} analog staircase sweep on SMU {SMU_A}...")
     b1500.write("XE")
 
     start_wait = time.time()
@@ -385,7 +413,7 @@ def execute_iv_sweep(b1500, file_prefix: str) -> None:
 
     if currents and not voltages:
         print("[B1500A]: Remapping step voltages dynamically across index keys...")
-        voltages = list(np.linspace(0, 0.5, len(currents)))
+        voltages = build_iv_voltage_axis(len(currents))
 
     n_points = min(len(voltages), len(currents))
     if n_points == 0:
@@ -397,7 +425,7 @@ def execute_iv_sweep(b1500, file_prefix: str) -> None:
 
     fig, ax = plt.subplots(figsize=(6, 4))
     ax.plot(df["Voltage_V"], df["Current_A"] * 1e6, marker="o", color="crimson")
-    ax.set_title(f"I-V Characteristic (SMU{SMU_A}-GNDU) - {file_prefix}")
+    ax.set_title(f"I-V Characteristic ({sweep_name} sweep, SMU{SMU_A}-GNDU) - {file_prefix}")
     ax.set_xlabel("Measured Voltage (V)")
     ax.set_ylabel("Measured Current (uA)")
     ax.grid(True, linestyle="--")
@@ -488,7 +516,7 @@ def execute_transient_sampling(b1500, file_prefix: str) -> None:
     print(f" -> [SUCCESS]: Exported data files for {file_prefix}")
 
 
-def choose_runtime_options() -> tuple[str, float, bool]:
+def choose_runtime_options() -> tuple[str, float, bool, bool]:
     global ACTIVE_PROBER_IP, DIE_PITCH_MILS, PAT_ROUTER_PORT, PAT_ENDPOINT_PORT
 
     pitch_input = input(f"Enter Die Pitch in MILS (Default={DIE_PITCH_MILS}): ").strip()
@@ -524,6 +552,15 @@ def choose_runtime_options() -> tuple[str, float, bool]:
     ).strip().lower()
     use_pattern_matching = pattern_input not in {"n", "no", "0", "false"}
 
+    if use_pattern_matching:
+        reteach_input = input(
+            "Reteach PAT template at each new row start? [Y/n] "
+            "(choose n if all rows have the same shape): "
+        ).strip().lower()
+        reteach_each_row = reteach_input not in {"n", "no", "0", "false"}
+    else:
+        reteach_each_row = False
+
     print("\nSelect Active Network Routing Path for P200L Server:")
     print(f"  [1] Dedicated Direct Link-Local Interface (Target Address: {IP_DIRECT})")
     print(f"  [2] Lab Subnet Workstation IP Routing Mode (Target Address: {IP_NETWORK})")
@@ -546,6 +583,10 @@ def choose_runtime_options() -> tuple[str, float, bool]:
     print(f" -> Motion port: {PROBER_PORT}")
     if use_pattern_matching:
         print(f" -> PAT teach/correct enabled; preferred PAT/Video Router port: {PAT_ROUTER_PORT}\n")
+        if reteach_each_row:
+            print(" -> Row reteach enabled: a new template will be taught at each row start")
+        else:
+            print(" -> Row reteach disabled: the first taught template will be reused for all rows")
     else:
         print(" -> PAT teach/correct disabled; mechanical-only stepping mode\n")
     print(
@@ -553,7 +594,7 @@ def choose_runtime_options() -> tuple[str, float, bool]:
         f"= {len(ROW_LABELS) * len(COLUMN_LABELS)} dies"
     )
     print(f" -> Column pitch: {DIE_PITCH_MILS:.4f} mil; row step: {row_step_mils:.4f} mil\n")
-    return mode, row_step_mils, use_pattern_matching
+    return mode, row_step_mils, use_pattern_matching, reteach_each_row
 
 
 def main() -> None:
@@ -561,7 +602,7 @@ def main() -> None:
     print("Automated Multi-Die Indexing & Parametric Test Loop")
     print("=" * 60)
 
-    mode, row_step_mils, use_pattern_matching = choose_runtime_options()
+    mode, row_step_mils, use_pattern_matching, reteach_each_row = choose_runtime_options()
 
     rm = pyvisa.ResourceManager()
     try:
@@ -587,8 +628,15 @@ def main() -> None:
         current_dir = os.getcwd()
         template_path = os.path.join(current_dir, DATA_DIR, "RRAM_correct_template.png").replace("\\", "/")
         route = build_serpentine_route(row_step_mils)
+        run_start = time.time()
+        timing_records = []
+        print(
+            f"Run timer started at "
+            f"{datetime.datetime.fromtimestamp(run_start).strftime('%Y-%m-%d %H:%M:%S')}"
+        )
 
         for site in route:
+            site_start = time.time()
             die_label = f"{site.label}_{session_id}"
             print("\n" + "-" * 60)
             print(
@@ -623,7 +671,12 @@ def main() -> None:
                 else:
                     print("PAT correction disabled; using mechanical index position only.")
 
-                if use_pattern_matching and site.starts_row and site.row != ROW_LABELS[0]:
+                if (
+                    use_pattern_matching
+                    and reteach_each_row
+                    and site.starts_row
+                    and site.row != ROW_LABELS[0]
+                ):
                     print(f"Teaching new row template at row {site.row} start die {site.label}...")
                     initialize_pattern_matching(template_path)
 
@@ -638,7 +691,36 @@ def main() -> None:
                 execute_transient_sampling(b1500, file_prefix=f"Cap_{die_label}")
             time.sleep(0.5)
 
+            site_end = time.time()
+            site_elapsed_s = site_end - site_start
+            cumulative_elapsed_s = site_end - run_start
+            timing_records.append(
+                {
+                    "Die": site.label,
+                    "Index": site.index,
+                    "Row": site.row,
+                    "Column": site.column,
+                    "Start_Time": datetime.datetime.fromtimestamp(site_start).strftime("%Y-%m-%d %H:%M:%S"),
+                    "End_Time": datetime.datetime.fromtimestamp(site_end).strftime("%Y-%m-%d %H:%M:%S"),
+                    "Elapsed_s": round(site_elapsed_s, 3),
+                    "Cumulative_Elapsed_s": round(cumulative_elapsed_s, 3),
+                }
+            )
+            remaining_sites = len(route) - site.index
+            avg_site_s = cumulative_elapsed_s / site.index
+            eta_s = avg_site_s * remaining_sites
+            print(
+                f"Timing: die {site.label} took {format_elapsed(site_elapsed_s)}; "
+                f"total elapsed {format_elapsed(cumulative_elapsed_s)}; "
+                f"estimated remaining {format_elapsed(eta_s)}"
+            )
+
         print("\nAll serpentine chip locations tested successfully!")
+        total_elapsed_s = time.time() - run_start
+        timing_path = os.path.join(DATA_DIR, f"run_timing_{session_id}.csv")
+        pd.DataFrame(timing_records).to_csv(timing_path, index=False)
+        print(f"Timing report saved: {timing_path}")
+        print(f"Total run time: {format_elapsed(total_elapsed_s)} ({total_elapsed_s:.1f} s)")
         # send_prober_command(":PRB:UP")
         send_prober_command(":PRB:MOV:ZRE -19.685")
 
