@@ -36,7 +36,7 @@ PAT_ENDPOINT_PORT = PAT_ROUTER_PORT
 B1500A_VISA = "GPIB0::10::INSTR"
 SMU_A = 2
 MM_TO_MIL = 39.3701
-IV_SWEEP_MODE = 3  # 1 = single linear, 3 = double linear: start -> stop -> start, pg 569
+IV_SWEEP_MODE = 3  # 1 = single linear, 3 = double linear: start -> stop -> start
 IV_START_V = 0.0
 IV_STOP_V = 0.5
 IV_STEPS = 30
@@ -45,8 +45,24 @@ IV_COMPLIANCE_A = 10E-6
 DIE_PITCH_MILS = 15.748
 ROW_LABELS = [chr(code) for code in range(ord("A"), ord("Q") + 1)]
 COLUMN_LABELS = list(range(1, 17))
+
+# Three measured die-center coordinates in one consistent P200L coordinate frame.
+# Only coordinate differences are used for motion, avoiding absolute-frame mismatch.
+CAL_A1_XY = (-3813.454, 3999.546)
+CAL_A16_XY = (-3577.103, 3997.034)
+CAL_Q1_XY = (-3816.668, 3745.053)
+CAL_COLUMN_VECTOR = (
+    (CAL_A16_XY[0] - CAL_A1_XY[0]) / 15.0,
+    (CAL_A16_XY[1] - CAL_A1_XY[1]) / 15.0,
+)
+CAL_ROW_VECTOR = (
+    (CAL_Q1_XY[0] - CAL_A1_XY[0]) / 16.0,
+    (CAL_Q1_XY[1] - CAL_A1_XY[1]) / 16.0,
+)
+
 PAT_CAMERA_INDEX = 0
-PAT_MATCH_THRESHOLD = 0.50
+PAT_MATCH_THRESHOLD = 0.65
+PAT_MAX_CORRECTION_MIL = 3.0
 NETPROBE_TEMPLATE_CAPTURE_PATH = os.environ.get(
     "P200L_TEMPLATE_CAPTURE_PATH",
     "C:/netProbe7/RRAM_first_live_taught_template.png",
@@ -84,23 +100,39 @@ class DieSite:
     dx_mils: float
     dy_mils: float
     starts_row: bool
+    calibrated_x_from_a1_mils: float | None = None
+    calibrated_y_from_a1_mils: float | None = None
 
     @property
     def label(self) -> str:
         return f"{self.row}{self.column:02d}"
 
 
-def build_serpentine_route(row_step_mils: float) -> list[DieSite]:
+def build_serpentine_route(
+    row_step_mils: float,
+    use_calibrated_vectors: bool,
+) -> list[DieSite]:
     route = []
     previous_x = None
     previous_y = None
 
     for row_index, row_label in enumerate(ROW_LABELS):
         columns = COLUMN_LABELS if row_index % 2 == 0 else list(reversed(COLUMN_LABELS))
-        y = row_index * row_step_mils
-
         for column in columns:
-            x = (column - 1) * DIE_PITCH_MILS
+            if use_calibrated_vectors:
+                column_offset = column - 1
+                x = (
+                    column_offset * CAL_COLUMN_VECTOR[0]
+                    + row_index * CAL_ROW_VECTOR[0]
+                )
+                y = (
+                    column_offset * CAL_COLUMN_VECTOR[1]
+                    + row_index * CAL_ROW_VECTOR[1]
+                )
+            else:
+                x = (column - 1) * DIE_PITCH_MILS
+                y = row_index * row_step_mils
+
             if previous_x is None:
                 dx = 0.0
                 dy = 0.0
@@ -116,6 +148,8 @@ def build_serpentine_route(row_step_mils: float) -> list[DieSite]:
                     dx_mils=dx,
                     dy_mils=dy,
                     starts_row=(column == columns[0]),
+                    calibrated_x_from_a1_mils=x if use_calibrated_vectors else None,
+                    calibrated_y_from_a1_mils=y if use_calibrated_vectors else None,
                 )
             )
             previous_x = x
@@ -286,7 +320,7 @@ def initialize_pattern_matching(template_path: str) -> None:
     print("Teaching pattern template on Die 1 from active camera...")
     teach_result = send_pat_command(":PAT:TEACH").data
     print(f"TEACH status: {teach_result or '<no data returned>'}")
-    if teach_result and teach_result.strip().lower() != "true":
+    if teach_result.strip().lower() != "true":
         raise RuntimeError(
             "P200L reported an invalid taught template. Try improving focus/lighting "
             "or lowering PAT_MATCH_THRESHOLD."
@@ -320,19 +354,26 @@ def correct_position_with_pattern() -> bool:
         )
         return False
 
-    # :PAT:CORRECT is the manual-supported stage adjustment. Do not apply a second XYRE move.
-    applied = send_pat_command(":PAT:CORRECT").data
-    try:
-        x_applied, y_applied, score_applied, threshold_applied = parse_pat_correction(applied)
-    except ValueError:
-        x_applied, y_applied = xerr_mm, yerr_mm
-        score_applied, threshold_applied = score, threshold
+    x_correction_mil = xerr_mm * MM_TO_MIL
+    y_correction_mil = yerr_mm * MM_TO_MIL
+    correction_magnitude_mil = float(np.hypot(x_correction_mil, y_correction_mil))
+    if correction_magnitude_mil > PAT_MAX_CORRECTION_MIL:
+        print(
+            f"WARNING: PAT correction magnitude {correction_magnitude_mil:.3f} mil "
+            f"exceeds safety limit {PAT_MAX_CORRECTION_MIL:.3f} mil; skipping movement."
+        )
+        return False
+
+    # Apply the exact offset returned by CORRECT? so there is no second image match.
+    send_prober_command(
+        f":PRB:MOV:XYRE {x_correction_mil:.4f} {y_correction_mil:.4f}"
+    )
 
     print(
-        "Correction applied by P200L Video: "
-        f"X={x_applied:.6f} mm ({x_applied * MM_TO_MIL:.4f} mil), "
-        f"Y={y_applied:.6f} mm ({y_applied * MM_TO_MIL:.4f} mil), "
-        f"score={score_applied:.3f}, threshold={threshold_applied:.3f}"
+        "Validated PAT correction applied: "
+        f"X={xerr_mm:.6f} mm ({x_correction_mil:.4f} mil), "
+        f"Y={yerr_mm:.6f} mm ({y_correction_mil:.4f} mil), "
+        f"score={score:.3f}, threshold={threshold:.3f}"
     )
     return True
 
@@ -381,7 +422,7 @@ def execute_iv_sweep(b1500, file_prefix: str) -> None:
         print(f"[B1500A]: Hardware reports {num_points} data points loaded in output buffer.")
     except Exception as check_err:
         print(f" -> Buffer status check failed, using fallback. Error: {check_err}")
-        num_points = 30
+        num_points = (2 * IV_STEPS - 1) if IV_SWEEP_MODE in {3, 4} else IV_STEPS
 
     if num_points == 0:
         print(" -> [B1500A Warning]: Buffer queue is empty.")
@@ -516,29 +557,37 @@ def execute_transient_sampling(b1500, file_prefix: str) -> None:
     print(f" -> [SUCCESS]: Exported data files for {file_prefix}")
 
 
-def choose_runtime_options() -> tuple[str, float, bool, bool]:
+def choose_runtime_options() -> tuple[str, float, bool, bool, bool]:
     global ACTIVE_PROBER_IP, DIE_PITCH_MILS, PAT_ROUTER_PORT, PAT_ENDPOINT_PORT
 
-    pitch_input = input(f"Enter Die Pitch in MILS (Default={DIE_PITCH_MILS}): ").strip()
-    if pitch_input:
-        try:
-            DIE_PITCH_MILS = float(pitch_input)
-        except ValueError:
-            print("Invalid pitch input; using default.")
+    calibration_input = input(
+        "Use three-point calibrated move vectors? [Y/n]: "
+    ).strip().lower()
+    use_calibrated_vectors = calibration_input not in {"n", "no", "0", "false"}
 
-    default_row_step_mils = -DIE_PITCH_MILS
-    row_step_input = input(
-        f"Enter signed row step in MILS for moving down one row "
-        f"(Default={default_row_step_mils}; enter +{DIE_PITCH_MILS} if needed): "
-    ).strip()
-    if row_step_input:
-        try:
-            row_step_mils = float(row_step_input)
-        except ValueError:
-            print("Invalid row step input; using default.")
-            row_step_mils = default_row_step_mils
+    if use_calibrated_vectors:
+        row_step_mils = CAL_ROW_VECTOR[1]
     else:
-        row_step_mils = default_row_step_mils
+        pitch_input = input(f"Enter Die Pitch in MILS (Default={DIE_PITCH_MILS}): ").strip()
+        if pitch_input:
+            try:
+                DIE_PITCH_MILS = float(pitch_input)
+            except ValueError:
+                print("Invalid pitch input; using default.")
+
+        default_row_step_mils = -DIE_PITCH_MILS
+        row_step_input = input(
+            f"Enter signed row step in MILS for moving down one row "
+            f"(Default={default_row_step_mils}; enter +{DIE_PITCH_MILS} if needed): "
+        ).strip()
+        if row_step_input:
+            try:
+                row_step_mils = float(row_step_input)
+            except ValueError:
+                print("Invalid row step input; using default.")
+                row_step_mils = default_row_step_mils
+        else:
+            row_step_mils = default_row_step_mils
 
     print("\nSelect Measurement Mode:")
     print("  [1] DC I-V Sweep (MM 2)")
@@ -593,8 +642,27 @@ def choose_runtime_options() -> tuple[str, float, bool, bool]:
         f" -> Serpentine route: {len(ROW_LABELS)} rows x {len(COLUMN_LABELS)} columns "
         f"= {len(ROW_LABELS) * len(COLUMN_LABELS)} dies"
     )
-    print(f" -> Column pitch: {DIE_PITCH_MILS:.4f} mil; row step: {row_step_mils:.4f} mil\n")
-    return mode, row_step_mils, use_pattern_matching, reteach_each_row
+    if use_calibrated_vectors:
+        print(
+            " -> Three-point calibrated relative-vector stepping enabled\n"
+            f"    Column vector: ({CAL_COLUMN_VECTOR[0]:.6f}, "
+            f"{CAL_COLUMN_VECTOR[1]:.6f}) mil/die\n"
+            f"    Row vector: ({CAL_ROW_VECTOR[0]:.6f}, "
+            f"{CAL_ROW_VECTOR[1]:.6f}) mil/row\n"
+            f"    First move A01->A02: ({CAL_COLUMN_VECTOR[0]:.6f}, "
+            f"{CAL_COLUMN_VECTOR[1]:.6f}) mil\n"
+            f"    Row move A16->B16: ({CAL_ROW_VECTOR[0]:.6f}, "
+            f"{CAL_ROW_VECTOR[1]:.6f}) mil\n"
+        )
+    else:
+        print(f" -> Column pitch: {DIE_PITCH_MILS:.4f} mil; row step: {row_step_mils:.4f} mil\n")
+    return (
+        mode,
+        row_step_mils,
+        use_pattern_matching,
+        reteach_each_row,
+        use_calibrated_vectors,
+    )
 
 
 def main() -> None:
@@ -602,7 +670,13 @@ def main() -> None:
     print("Automated Multi-Die Indexing & Parametric Test Loop")
     print("=" * 60)
 
-    mode, row_step_mils, use_pattern_matching, reteach_each_row = choose_runtime_options()
+    (
+        mode,
+        row_step_mils,
+        use_pattern_matching,
+        reteach_each_row,
+        use_calibrated_vectors,
+    ) = choose_runtime_options()
 
     rm = pyvisa.ResourceManager()
     try:
@@ -615,6 +689,7 @@ def main() -> None:
         print(f"CRITICAL: Parameter analyzer handshake failed: {exc}")
         return
 
+    probe_is_up = False
     try:
         print("\n[STEP 1: INITIAL BENCH ALIGNMENT & MECHANICAL TOUCHDOWN]")
         input("  -> Press ENTER once needles are safely contacting Die #1 manually to launch sequence...")
@@ -627,9 +702,10 @@ def main() -> None:
 
         current_dir = os.getcwd()
         template_path = os.path.join(current_dir, DATA_DIR, "RRAM_correct_template.png").replace("\\", "/")
-        route = build_serpentine_route(row_step_mils)
+        route = build_serpentine_route(row_step_mils, use_calibrated_vectors)
         run_start = time.time()
         timing_records = []
+        timing_path = os.path.join(DATA_DIR, f"run_timing_{session_id}.csv")
         print(
             f"Run timer started at "
             f"{datetime.datetime.fromtimestamp(run_start).strftime('%Y-%m-%d %H:%M:%S')}"
@@ -648,6 +724,7 @@ def main() -> None:
             if site.index > 1:
                 # send_prober_command(":PRB:UP")
                 send_prober_command(":PRB:MOV:ZRE -19.685")
+                probe_is_up = True
                 time.sleep(2.0)
 
                 previous_site = route[site.index - 2]
@@ -659,29 +736,55 @@ def main() -> None:
                     print("Teaching first row template after A01 measurement and probe-up...")
                     initialize_pattern_matching(template_path)
 
-                print(
-                    f"Moving from previous die to {site.label}: "
-                    f"dx={site.dx_mils:.4f} mil, dy={site.dy_mils:.4f} mil"
-                )
-                send_prober_command(f":PRB:MOV:XYRE {site.dx_mils:.4f} {site.dy_mils:.4f}")
+                if use_calibrated_vectors:
+                    print(
+                        f"Moving to {site.label} with calibrated vector: "
+                        f"dx={site.dx_mils:.4f} mil, "
+                        f"dy={site.dy_mils:.4f} mil"
+                    )
+                    send_prober_command(
+                        f":PRB:MOV:XYRE {site.dx_mils:.4f} {site.dy_mils:.4f}"
+                    )
+                else:
+                    print(
+                        f"Moving from previous die to {site.label}: "
+                        f"dx={site.dx_mils:.4f} mil, dy={site.dy_mils:.4f} mil"
+                    )
+                    send_prober_command(
+                        f":PRB:MOV:XYRE {site.dx_mils:.4f} {site.dy_mils:.4f}"
+                    )
                 time.sleep(1.2)
 
+                correction_ok = True
                 if use_pattern_matching:
-                    correct_position_with_pattern()
+                    correction_ok = correct_position_with_pattern()
                 else:
                     print("PAT correction disabled; using mechanical index position only.")
 
                 if (
                     use_pattern_matching
                     and reteach_each_row
+                    and correction_ok
                     and site.starts_row
                     and site.row != ROW_LABELS[0]
                 ):
                     print(f"Teaching new row template at row {site.row} start die {site.label}...")
                     initialize_pattern_matching(template_path)
+                elif (
+                    use_pattern_matching
+                    and reteach_each_row
+                    and not correction_ok
+                    and site.starts_row
+                    and site.row != ROW_LABELS[0]
+                ):
+                    print(
+                        f"WARNING: Row {site.row} reteach skipped because correction "
+                        f"at {site.label} was not validated."
+                    )
 
                 # send_prober_command(":PRB:DN")
                 send_prober_command(":PRB:MOV:ZRE 19.685")
+                probe_is_up = False
                 time.sleep(1.5)
 
             print(f"4. Triggering test mode {mode}...")
@@ -700,12 +803,20 @@ def main() -> None:
                     "Index": site.index,
                     "Row": site.row,
                     "Column": site.column,
+                    "Positioning_Mode": (
+                        "three_point_vectors"
+                        if use_calibrated_vectors
+                        else "relative_pitch"
+                    ),
+                    "Calibrated_X_From_A1_mil": site.calibrated_x_from_a1_mils,
+                    "Calibrated_Y_From_A1_mil": site.calibrated_y_from_a1_mils,
                     "Start_Time": datetime.datetime.fromtimestamp(site_start).strftime("%Y-%m-%d %H:%M:%S"),
                     "End_Time": datetime.datetime.fromtimestamp(site_end).strftime("%Y-%m-%d %H:%M:%S"),
                     "Elapsed_s": round(site_elapsed_s, 3),
                     "Cumulative_Elapsed_s": round(cumulative_elapsed_s, 3),
                 }
             )
+            pd.DataFrame(timing_records).to_csv(timing_path, index=False)
             remaining_sites = len(route) - site.index
             avg_site_s = cumulative_elapsed_s / site.index
             eta_s = avg_site_s * remaining_sites
@@ -717,15 +828,21 @@ def main() -> None:
 
         print("\nAll serpentine chip locations tested successfully!")
         total_elapsed_s = time.time() - run_start
-        timing_path = os.path.join(DATA_DIR, f"run_timing_{session_id}.csv")
-        pd.DataFrame(timing_records).to_csv(timing_path, index=False)
         print(f"Timing report saved: {timing_path}")
         print(f"Total run time: {format_elapsed(total_elapsed_s)} ({total_elapsed_s:.1f} s)")
         # send_prober_command(":PRB:UP")
         send_prober_command(":PRB:MOV:ZRE -19.685")
+        probe_is_up = True
 
     except Exception as runtime_fault:
         print(f"\n[EXECUTION ABORTED]: {runtime_fault}")
+        if not probe_is_up:
+            try:
+                send_prober_command(":PRB:MOV:ZRE -19.685", require_success=False)
+                probe_is_up = True
+                print("Probe raised after runtime fault.")
+            except Exception as probe_fault:
+                print(f"WARNING: Could not raise probe after runtime fault: {probe_fault}")
     finally:
         try:
             b1500.write("CL")
