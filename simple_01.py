@@ -46,8 +46,9 @@ DIE_PITCH_MILS = 15.748
 ROW_LABELS = [chr(code) for code in range(ord("A"), ord("Q") + 1)]
 COLUMN_LABELS = list(range(1, 17))
 
-# Three measured die-center coordinates in one consistent P200L coordinate frame.
-# Only coordinate differences are used for motion, avoiding absolute-frame mismatch.
+# Saved example die-center coordinates from one earlier mounting.
+# These are useful as a fallback, but live calibration is better because each
+# chip placement changes the effective row/column vectors.
 CAL_A1_XY = (-3813.454, 3999.546)
 CAL_A16_XY = (-3577.103, 3997.034)
 CAL_Q1_XY = (-3816.668, 3745.053)
@@ -61,7 +62,7 @@ CAL_ROW_VECTOR = (
 )
 
 PAT_CAMERA_INDEX = 0
-PAT_MATCH_THRESHOLD = 0.65
+PAT_MATCH_THRESHOLD = 0.60
 PAT_MAX_CORRECTION_MIL = 3.0
 NETPROBE_TEMPLATE_CAPTURE_PATH = os.environ.get(
     "P200L_TEMPLATE_CAPTURE_PATH",
@@ -110,24 +111,26 @@ class DieSite:
 
 def build_serpentine_route(
     row_step_mils: float,
-    use_calibrated_vectors: bool,
+    column_vector_mils: tuple[float, float] | None,
+    row_vector_mils: tuple[float, float] | None,
 ) -> list[DieSite]:
     route = []
     previous_x = None
     previous_y = None
+    use_vectors = column_vector_mils is not None and row_vector_mils is not None
 
     for row_index, row_label in enumerate(ROW_LABELS):
         columns = COLUMN_LABELS if row_index % 2 == 0 else list(reversed(COLUMN_LABELS))
         for column in columns:
-            if use_calibrated_vectors:
+            if use_vectors:
                 column_offset = column - 1
                 x = (
-                    column_offset * CAL_COLUMN_VECTOR[0]
-                    + row_index * CAL_ROW_VECTOR[0]
+                    column_offset * column_vector_mils[0]
+                    + row_index * row_vector_mils[0]
                 )
                 y = (
-                    column_offset * CAL_COLUMN_VECTOR[1]
-                    + row_index * CAL_ROW_VECTOR[1]
+                    column_offset * column_vector_mils[1]
+                    + row_index * row_vector_mils[1]
                 )
             else:
                 x = (column - 1) * DIE_PITCH_MILS
@@ -148,8 +151,8 @@ def build_serpentine_route(
                     dx_mils=dx,
                     dy_mils=dy,
                     starts_row=(column == columns[0]),
-                    calibrated_x_from_a1_mils=x if use_calibrated_vectors else None,
-                    calibrated_y_from_a1_mils=y if use_calibrated_vectors else None,
+                    calibrated_x_from_a1_mils=x if use_vectors else None,
+                    calibrated_y_from_a1_mils=y if use_vectors else None,
                 )
             )
             previous_x = x
@@ -251,6 +254,72 @@ def send_prober_command(cmd_string: str, **kwargs) -> ProberResponse:
 
 def send_pat_command(cmd_string: str, **kwargs) -> ProberResponse:
     return send_netprobe_command(cmd_string, port=PAT_ENDPOINT_PORT, **kwargs)
+
+
+def query_prober_xy_mils() -> tuple[float, float]:
+    """Read the current compensated XY position in the P200L user coordinate frame."""
+    response = send_prober_command(":PRB:POS:XYZ?")
+    values = [
+        float(x)
+        for x in re.findall(
+            r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][-+]?\d+)?",
+            response.data,
+        )
+    ]
+    if len(values) < 2:
+        raise RuntimeError(
+            f"Could not parse XY position from :PRB:POS:XYZ? response {response.data!r}"
+        )
+    return values[0], values[1]
+
+
+def capture_live_calibration_vectors() -> tuple[tuple[float, float], tuple[float, float]]:
+    """Measure this mounting's row/column vectors without using absolute moves."""
+    print("\n[LIVE THREE-POINT VECTOR CALIBRATION]")
+    print(
+        "This records the current mounting geometry only. The run will still use "
+        "relative XYRE moves, not absolute coordinate targets."
+    )
+
+    input("  -> Keep the probe centered on A01. Press ENTER to record A01 XY...")
+    a1_xy = query_prober_xy_mils()
+    print(f"     A01 recorded at X={a1_xy[0]:.4f}, Y={a1_xy[1]:.4f} mil")
+
+    send_prober_command(":JOY:DISABLE false")
+    print("  -> Joystick is enabled for manual calibration moves.")
+
+    input("  -> Lift safely, manually center on A16, then press ENTER to record A16 XY...")
+    a16_xy = query_prober_xy_mils()
+    print(f"     A16 recorded at X={a16_xy[0]:.4f}, Y={a16_xy[1]:.4f} mil")
+
+    input("  -> Manually center on Q01, then press ENTER to record Q01 XY...")
+    q1_xy = query_prober_xy_mils()
+    print(f"     Q01 recorded at X={q1_xy[0]:.4f}, Y={q1_xy[1]:.4f} mil")
+
+    column_vector = (
+        (a16_xy[0] - a1_xy[0]) / (len(COLUMN_LABELS) - 1),
+        (a16_xy[1] - a1_xy[1]) / (len(COLUMN_LABELS) - 1),
+    )
+    row_vector = (
+        (q1_xy[0] - a1_xy[0]) / (len(ROW_LABELS) - 1),
+        (q1_xy[1] - a1_xy[1]) / (len(ROW_LABELS) - 1),
+    )
+
+    print(
+        "     Live column vector A01->A02: "
+        f"({column_vector[0]:.6f}, {column_vector[1]:.6f}) mil/die"
+    )
+    print(
+        "     Live row vector A01->B01: "
+        f"({row_vector[0]:.6f}, {row_vector[1]:.6f}) mil/row"
+    )
+
+    input(
+        "  -> Manually return to A01 center with needles safely touching, "
+        "then press ENTER to start the automated loop..."
+    )
+    send_prober_command(":JOY:DISABLE true")
+    return column_vector, row_vector
 
 
 def detect_pat_endpoint() -> int:
@@ -557,15 +626,18 @@ def execute_transient_sampling(b1500, file_prefix: str) -> None:
     print(f" -> [SUCCESS]: Exported data files for {file_prefix}")
 
 
-def choose_runtime_options() -> tuple[str, float, bool, bool, bool]:
+def choose_runtime_options() -> tuple[str, float, bool, bool, str]:
     global ACTIVE_PROBER_IP, DIE_PITCH_MILS, PAT_ROUTER_PORT, PAT_ENDPOINT_PORT
 
-    calibration_input = input(
-        "Use three-point calibrated move vectors? [Y/n]: "
-    ).strip().lower()
-    use_calibrated_vectors = calibration_input not in {"n", "no", "0", "false"}
+    print("\nSelect Move Geometry:")
+    print("  [1] Live three-point vectors from current chip placement (recommended)")
+    print("  [2] Saved three-point vectors from previous placement")
+    print("  [3] Nominal pitch only")
+    geometry_mode = input("Choice [1, 2, or 3] (Default=1): ").strip()
+    if geometry_mode not in {"1", "2", "3"}:
+        geometry_mode = "1"
 
-    if use_calibrated_vectors:
+    if geometry_mode in {"1", "2"}:
         row_step_mils = CAL_ROW_VECTOR[1]
     else:
         pitch_input = input(f"Enter Die Pitch in MILS (Default={DIE_PITCH_MILS}): ").strip()
@@ -642,9 +714,14 @@ def choose_runtime_options() -> tuple[str, float, bool, bool, bool]:
         f" -> Serpentine route: {len(ROW_LABELS)} rows x {len(COLUMN_LABELS)} columns "
         f"= {len(ROW_LABELS) * len(COLUMN_LABELS)} dies"
     )
-    if use_calibrated_vectors:
+    if geometry_mode == "1":
         print(
-            " -> Three-point calibrated relative-vector stepping enabled\n"
+            " -> Live calibrated relative-vector stepping selected\n"
+            "    You will record A01, A16, and Q01 after the P200L connection starts.\n"
+        )
+    elif geometry_mode == "2":
+        print(
+            " -> Saved three-point relative-vector stepping selected\n"
             f"    Column vector: ({CAL_COLUMN_VECTOR[0]:.6f}, "
             f"{CAL_COLUMN_VECTOR[1]:.6f}) mil/die\n"
             f"    Row vector: ({CAL_ROW_VECTOR[0]:.6f}, "
@@ -661,7 +738,7 @@ def choose_runtime_options() -> tuple[str, float, bool, bool, bool]:
         row_step_mils,
         use_pattern_matching,
         reteach_each_row,
-        use_calibrated_vectors,
+        geometry_mode,
     )
 
 
@@ -675,7 +752,7 @@ def main() -> None:
         row_step_mils,
         use_pattern_matching,
         reteach_each_row,
-        use_calibrated_vectors,
+        geometry_mode,
     ) = choose_runtime_options()
 
     rm = pyvisa.ResourceManager()
@@ -697,12 +774,22 @@ def main() -> None:
         send_prober_command("*IDN?")
         send_prober_command(":JOY:DISABLE true")
 
+        if geometry_mode == "1":
+            column_vector_mils, row_vector_mils = capture_live_calibration_vectors()
+            positioning_mode = "live_three_point_vectors"
+        elif geometry_mode == "2":
+            column_vector_mils, row_vector_mils = CAL_COLUMN_VECTOR, CAL_ROW_VECTOR
+            positioning_mode = "saved_three_point_vectors"
+        else:
+            column_vector_mils, row_vector_mils = None, None
+            positioning_mode = "relative_nominal_pitch"
+
         if use_pattern_matching:
             detect_pat_endpoint()
 
         current_dir = os.getcwd()
         template_path = os.path.join(current_dir, DATA_DIR, "RRAM_correct_template.png").replace("\\", "/")
-        route = build_serpentine_route(row_step_mils, use_calibrated_vectors)
+        route = build_serpentine_route(row_step_mils, column_vector_mils, row_vector_mils)
         run_start = time.time()
         timing_records = []
         timing_path = os.path.join(DATA_DIR, f"run_timing_{session_id}.csv")
@@ -736,7 +823,7 @@ def main() -> None:
                     print("Teaching first row template after A01 measurement and probe-up...")
                     initialize_pattern_matching(template_path)
 
-                if use_calibrated_vectors:
+                if column_vector_mils is not None and row_vector_mils is not None:
                     print(
                         f"Moving to {site.label} with calibrated vector: "
                         f"dx={site.dx_mils:.4f} mil, "
@@ -803,11 +890,7 @@ def main() -> None:
                     "Index": site.index,
                     "Row": site.row,
                     "Column": site.column,
-                    "Positioning_Mode": (
-                        "three_point_vectors"
-                        if use_calibrated_vectors
-                        else "relative_pitch"
-                    ),
+                    "Positioning_Mode": positioning_mode,
                     "Calibrated_X_From_A1_mil": site.calibrated_x_from_a1_mils,
                     "Calibrated_Y_From_A1_mil": site.calibrated_y_from_a1_mils,
                     "Start_Time": datetime.datetime.fromtimestamp(site_start).strftime("%Y-%m-%d %H:%M:%S"),
