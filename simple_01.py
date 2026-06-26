@@ -62,7 +62,7 @@ CAL_ROW_VECTOR = (
 )
 
 PAT_CAMERA_INDEX = 0
-PAT_MATCH_THRESHOLD = 0.60
+PAT_MATCH_THRESHOLD = 0.80
 PAT_MAX_CORRECTION_MIL = 3.0
 NETPROBE_TEMPLATE_CAPTURE_PATH = os.environ.get(
     "P200L_TEMPLATE_CAPTURE_PATH",
@@ -151,8 +151,8 @@ def build_serpentine_route(
                     dx_mils=dx,
                     dy_mils=dy,
                     starts_row=(column == columns[0]),
-                    calibrated_x_from_a1_mils=x if use_vectors else None,
-                    calibrated_y_from_a1_mils=y if use_vectors else None,
+                    calibrated_x_from_a1_mils=x,
+                    calibrated_y_from_a1_mils=y,
                 )
             )
             previous_x = x
@@ -273,7 +273,11 @@ def query_prober_xy_mils() -> tuple[float, float]:
     return values[0], values[1]
 
 
-def capture_live_calibration_vectors() -> tuple[tuple[float, float], tuple[float, float]]:
+def capture_live_calibration_vectors() -> tuple[
+    tuple[float, float],
+    tuple[float, float],
+    tuple[float, float],
+]:
     """Measure this mounting's row/column vectors without using absolute moves."""
     print("\n[LIVE THREE-POINT VECTOR CALIBRATION]")
     print(
@@ -318,8 +322,13 @@ def capture_live_calibration_vectors() -> tuple[tuple[float, float], tuple[float
         "  -> Manually return to A01 center with needles safely touching, "
         "then press ENTER to start the automated loop..."
     )
+    run_a1_xy = query_prober_xy_mils()
+    print(
+        f"     Current-run A01 anchor: X={run_a1_xy[0]:.4f}, "
+        f"Y={run_a1_xy[1]:.4f} mil"
+    )
     send_prober_command(":JOY:DISABLE true")
-    return column_vector, row_vector
+    return column_vector, row_vector, run_a1_xy
 
 
 def detect_pat_endpoint() -> int:
@@ -626,7 +635,7 @@ def execute_transient_sampling(b1500, file_prefix: str) -> None:
     print(f" -> [SUCCESS]: Exported data files for {file_prefix}")
 
 
-def choose_runtime_options() -> tuple[str, float, bool, bool, str]:
+def choose_runtime_options() -> tuple[str, float, str, bool, str, bool]:
     global ACTIVE_PROBER_IP, DIE_PITCH_MILS, PAT_ROUTER_PORT, PAT_ENDPOINT_PORT
 
     print("\nSelect Move Geometry:")
@@ -661,6 +670,12 @@ def choose_runtime_options() -> tuple[str, float, bool, bool, str]:
         else:
             row_step_mils = default_row_step_mils
 
+    row_anchor_input = input(
+        "Use a current-run absolute target for the first die of each row? "
+        "[Y/n] (remaining dies use relative moves): "
+    ).strip().lower()
+    use_absolute_row_anchors = row_anchor_input not in {"n", "no", "0", "false"}
+
     print("\nSelect Measurement Mode:")
     print("  [1] DC I-V Sweep (MM 2)")
     print("  [2] DC Transient Capacitance (MM 10)")
@@ -668,10 +683,16 @@ def choose_runtime_options() -> tuple[str, float, bool, bool, str]:
     if mode not in {"1", "2"}:
         mode = "1"
 
-    pattern_input = input(
-        "Enable PAT camera teach/correct? [Y/n] (choose n for mechanical-only stepping): "
-    ).strip().lower()
-    use_pattern_matching = pattern_input not in {"n", "no", "0", "false"}
+    print("\nSelect PAT Correction Scope:")
+    print("  [1] Correct only the first die of each row (recommended)")
+    print("  [2] Correct every die")
+    print("  [3] Disable PAT teach/correct")
+    correction_scope_input = input("Choice [1, 2, or 3] (Default=1): ").strip()
+    correction_scope = {
+        "2": "every_die",
+        "3": "disabled",
+    }.get(correction_scope_input, "row_start")
+    use_pattern_matching = correction_scope != "disabled"
 
     if use_pattern_matching:
         reteach_input = input(
@@ -704,6 +725,13 @@ def choose_runtime_options() -> tuple[str, float, bool, bool, str]:
     print(f" -> Motion port: {PROBER_PORT}")
     if use_pattern_matching:
         print(f" -> PAT teach/correct enabled; preferred PAT/Video Router port: {PAT_ROUTER_PORT}\n")
+        if correction_scope == "row_start":
+            print(
+                " -> PAT correction scope: first die of each row only "
+                "(A01 is aligned manually)"
+            )
+        else:
+            print(" -> PAT correction scope: every die after movement")
         if reteach_each_row:
             print(" -> Row reteach enabled: a new template will be taught at each row start")
         else:
@@ -733,12 +761,20 @@ def choose_runtime_options() -> tuple[str, float, bool, bool, str]:
         )
     else:
         print(f" -> Column pitch: {DIE_PITCH_MILS:.4f} mil; row step: {row_step_mils:.4f} mil\n")
+    if use_absolute_row_anchors:
+        print(
+            " -> Hybrid movement enabled: current-run absolute row-start anchors, "
+            "relative moves inside each row\n"
+        )
+    else:
+        print(" -> Relative movement enabled for both row transitions and die steps\n")
     return (
         mode,
         row_step_mils,
-        use_pattern_matching,
+        correction_scope,
         reteach_each_row,
         geometry_mode,
+        use_absolute_row_anchors,
     )
 
 
@@ -750,10 +786,12 @@ def main() -> None:
     (
         mode,
         row_step_mils,
-        use_pattern_matching,
+        correction_scope,
         reteach_each_row,
         geometry_mode,
+        use_absolute_row_anchors,
     ) = choose_runtime_options()
+    use_pattern_matching = correction_scope != "disabled"
 
     rm = pyvisa.ResourceManager()
     try:
@@ -775,14 +813,29 @@ def main() -> None:
         send_prober_command(":JOY:DISABLE true")
 
         if geometry_mode == "1":
-            column_vector_mils, row_vector_mils = capture_live_calibration_vectors()
-            positioning_mode = "live_three_point_vectors"
+            (
+                column_vector_mils,
+                row_vector_mils,
+                run_a1_xy,
+            ) = capture_live_calibration_vectors()
+            positioning_mode = "live_vectors"
         elif geometry_mode == "2":
             column_vector_mils, row_vector_mils = CAL_COLUMN_VECTOR, CAL_ROW_VECTOR
-            positioning_mode = "saved_three_point_vectors"
+            run_a1_xy = query_prober_xy_mils()
+            positioning_mode = "saved_vectors"
         else:
             column_vector_mils, row_vector_mils = None, None
-            positioning_mode = "relative_nominal_pitch"
+            run_a1_xy = query_prober_xy_mils()
+            positioning_mode = "nominal_pitch"
+
+        if use_absolute_row_anchors:
+            positioning_mode += "_absolute_row_anchors"
+            print(
+                f"Current-run A01 absolute anchor: X={run_a1_xy[0]:.4f}, "
+                f"Y={run_a1_xy[1]:.4f} mil"
+            )
+        else:
+            positioning_mode += "_relative_only"
 
         if use_pattern_matching:
             detect_pat_endpoint()
@@ -809,8 +862,8 @@ def main() -> None:
             print("-" * 60)
 
             if site.index > 1:
-                # send_prober_command(":PRB:UP")
-                send_prober_command(":PRB:MOV:ZRE -19.685")
+                send_prober_command(":PRB:UP")
+                # send_prober_command(":PRB:MOV:ZRE -19.685")
                 probe_is_up = True
                 time.sleep(2.0)
 
@@ -823,7 +876,17 @@ def main() -> None:
                     print("Teaching first row template after A01 measurement and probe-up...")
                     initialize_pattern_matching(template_path)
 
-                if column_vector_mils is not None and row_vector_mils is not None:
+                if use_absolute_row_anchors and site.starts_row:
+                    target_x = run_a1_xy[0] + float(site.calibrated_x_from_a1_mils)
+                    target_y = run_a1_xy[1] + float(site.calibrated_y_from_a1_mils)
+                    print(
+                        f"Anchoring row {site.row} at {site.label} with current-run "
+                        f"absolute target: X={target_x:.4f} mil, Y={target_y:.4f} mil"
+                    )
+                    send_prober_command(
+                        f":PRB:MOV:XYA {target_x:.4f} {target_y:.4f}"
+                    )
+                elif column_vector_mils is not None and row_vector_mils is not None:
                     print(
                         f"Moving to {site.label} with calibrated vector: "
                         f"dx={site.dx_mils:.4f} mil, "
@@ -842,9 +905,19 @@ def main() -> None:
                     )
                 time.sleep(1.2)
 
+                should_correct = use_pattern_matching and (
+                    correction_scope == "every_die" or site.starts_row
+                )
+                correction_attempted = False
                 correction_ok = True
-                if use_pattern_matching:
+                if should_correct:
+                    correction_attempted = True
                     correction_ok = correct_position_with_pattern()
+                elif use_pattern_matching:
+                    print(
+                        "PAT correction skipped inside this row; "
+                        "using the selected relative die-step geometry."
+                    )
                 else:
                     print("PAT correction disabled; using mechanical index position only.")
 
@@ -869,8 +942,8 @@ def main() -> None:
                         f"at {site.label} was not validated."
                     )
 
-                # send_prober_command(":PRB:DN")
-                send_prober_command(":PRB:MOV:ZRE 19.685")
+                send_prober_command(":PRB:DN")
+                # send_prober_command(":PRB:MOV:ZRE 19.685")
                 probe_is_up = False
                 time.sleep(1.5)
 
@@ -891,6 +964,9 @@ def main() -> None:
                     "Row": site.row,
                     "Column": site.column,
                     "Positioning_Mode": positioning_mode,
+                    "PAT_Correction_Scope": correction_scope,
+                    "PAT_Correction_Attempted": correction_attempted if site.index > 1 else False,
+                    "PAT_Correction_Validated": correction_ok if site.index > 1 and correction_attempted else None,
                     "Calibrated_X_From_A1_mil": site.calibrated_x_from_a1_mils,
                     "Calibrated_Y_From_A1_mil": site.calibrated_y_from_a1_mils,
                     "Start_Time": datetime.datetime.fromtimestamp(site_start).strftime("%Y-%m-%d %H:%M:%S"),
@@ -913,8 +989,8 @@ def main() -> None:
         total_elapsed_s = time.time() - run_start
         print(f"Timing report saved: {timing_path}")
         print(f"Total run time: {format_elapsed(total_elapsed_s)} ({total_elapsed_s:.1f} s)")
-        # send_prober_command(":PRB:UP")
-        send_prober_command(":PRB:MOV:ZRE -19.685")
+        send_prober_command(":PRB:UP")
+        # send_prober_command(":PRB:MOV:ZRE -19.685")
         probe_is_up = True
 
     except Exception as runtime_fault:
