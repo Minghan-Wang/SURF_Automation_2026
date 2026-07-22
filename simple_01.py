@@ -13,6 +13,7 @@ import datetime
 import os
 import re
 import socket
+import sys
 import time
 
 import matplotlib
@@ -39,8 +40,88 @@ MM_TO_MIL = 39.3701
 IV_SWEEP_MODE = 3  # 1 = single linear, 3 = double linear: start -> stop -> start
 IV_START_V = 0.0
 IV_STOP_V = 0.5
-IV_STEPS = 30
-IV_COMPLIANCE_A = 10E-6
+IV_STEPS = 201
+IV_COMPLIANCE_A = 100E-6
+
+RRAM_SWEEP_PROFILES = {
+    "iv_sweep": {
+        "label": "IV_Sweep",
+        "mode": 3,
+        "start_v": 0.0,
+        "stop_v": 0.5,
+        "steps": 201,
+        "compliance_a": 100E-6,
+    },
+    "positive_iv": {
+        "label": "PositiveIVdouble",
+        "mode": 3,
+        "start_v": 0.0,
+        "stop_v": 3.0,
+        "steps": 201,
+        "compliance_a": 500E-6,
+    },
+    "negative_iv": {
+        "label": "NegativeIVdouble",
+        "mode": 3,
+        "start_v": 0.0,
+        "stop_v": -1.0,
+        "steps": 201,
+        "compliance_a": 5E-3,
+    },
+    "forming": {
+        "label": "Forming",
+        "mode": 3,
+        "start_v": 0.0,
+        "stop_v": 3.0,
+        "steps": 201,
+        "compliance_a": 800E-6,
+    },
+    "vread": {
+        "label": "Vread",
+        "mode": 1,
+        "start_v": 0.0,
+        "stop_v": 0.25,
+        "steps": 6,
+        "compliance_a": 500E-6,
+    },
+    "forming_w": {
+        "label": "Forming_W",
+        "mode": 3,
+        "start_v": 0.0,
+        "stop_v": 2.0,
+        "steps": 201,
+        "compliance_a": 500E-6,
+    },
+    "positive_iv_w": {
+        "label": "PositiveIVdouble_W",
+        "mode": 3,
+        "start_v": 0.0,
+        "stop_v": 4.0,
+        "steps": 201,
+        "compliance_a": 1E-3,
+    },
+    "negative_iv_w": {
+        "label": "NegativeIVdouble_W",
+        "mode": 3,
+        "start_v": 0.0,
+        "stop_v": -4.0,
+        "steps": 201,
+        "compliance_a": 5E-3,
+    },
+}
+
+MEASUREMENT_MODE_NAMES = {
+    "1": "I/V Sweep",
+    "2": "Forming only",
+    "3": "Positive/Negative IV cycle",
+    "4": "Forming + Positive/Negative IV cycle",
+    "5": "Vread",
+    "6": "Forming - W",
+    "7": "Positive/Negative IV cycle - W",
+    "8": "Forming + Positive/Negative IV cycle - W",
+    "9": "DC Transient Capacitance",
+    "10": "Create a new custom DC sweep",
+}
 
 DIE_PITCH_MILS = 15.748
 ROW_LABELS = [chr(code) for code in range(ord("A"), ord("Q") + 1)]
@@ -62,17 +143,28 @@ CAL_ROW_VECTOR = (
 )
 
 PAT_CAMERA_INDEX = 0
-PAT_MATCH_THRESHOLD = 0.80
+PAT_MATCH_THRESHOLD = 0.70
 PAT_MAX_CORRECTION_MIL = 3.0
+PAT_CORRECTION_ATTEMPTS = 5
+PAT_VERIFY_MAX_RESIDUAL_MIL = 0.75
+PROBE_UP_MIN_DELTA_MIL = 5.0
+PROBE_UP_RETRY_COUNT = 2
+ROW_ANCHOR_FAILURE_ACTION = os.environ.get(
+    "P200L_ROW_ANCHOR_FAILURE_ACTION",
+    "continue_uncorrected",
+).strip().lower()
 NETPROBE_TEMPLATE_CAPTURE_PATH = os.environ.get(
     "P200L_TEMPLATE_CAPTURE_PATH",
     "C:/netProbe7/RRAM_first_live_taught_template.png",
 )
 
-DATA_DIR = "data"
+DEFAULT_DATA_DIR = r"C:\Users\User\Desktop\Python_Codes_eTest\automation\data"
+DATA_DIR = os.environ.get("P200L_DATA_DIR", DEFAULT_DATA_DIR)
 os.makedirs(DATA_DIR, exist_ok=True)
 session_id = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
 ACTIVE_PROBER_IP = IP_DIRECT
+RUN_LOG_PATH = os.path.join(DATA_DIR, f"run_log_{session_id}.txt")
+ACTIVE_TOUCHDOWN_Z_MIL: float | None = None
 
 
 SPOLL_BUSY = "#080"
@@ -93,6 +185,10 @@ class ProberResponse:
     aborted: bool = False
 
 
+class ProbeSafetyInterlock(RuntimeError):
+    """Raised when probe-up cannot be verified and all automation must stop."""
+
+
 @dataclass
 class DieSite:
     row: str
@@ -109,17 +205,89 @@ class DieSite:
         return f"{self.row}{self.column:02d}"
 
 
+@dataclass
+class PatCorrectionResult:
+    validated: bool = False
+    attempts: int = 0
+    initial_x_mil: float | None = None
+    initial_y_mil: float | None = None
+    initial_score: float | None = None
+    initial_threshold: float | None = None
+    applied_x_mil: float = 0.0
+    applied_y_mil: float = 0.0
+    residual_x_mil: float | None = None
+    residual_y_mil: float | None = None
+    residual_magnitude_mil: float | None = None
+    verify_score: float | None = None
+    verify_threshold: float | None = None
+    failure_reason: str = ""
+
+    def __bool__(self) -> bool:
+        return self.validated
+
+
+class TeeStream:
+    """Write console output to both Spyder and a persistent run log."""
+
+    def __init__(self, console_stream, log_stream):
+        self.console_stream = console_stream
+        self.log_stream = log_stream
+
+    def write(self, text):
+        self.console_stream.write(text)
+        self.log_stream.write(text)
+        self.log_stream.flush()
+        return len(text)
+
+    def flush(self):
+        self.console_stream.flush()
+        self.log_stream.flush()
+
+    def isatty(self):
+        return getattr(self.console_stream, "isatty", lambda: False)()
+
+    @property
+    def encoding(self):
+        return getattr(self.console_stream, "encoding", "utf-8")
+
+
+def run_with_output_log() -> None:
+    original_stdout = sys.stdout
+    original_stderr = sys.stderr
+
+    with open(RUN_LOG_PATH, "w", encoding="utf-8", buffering=1) as log_stream:
+        sys.stdout = TeeStream(original_stdout, log_stream)
+        sys.stderr = TeeStream(original_stderr, log_stream)
+        try:
+            print(
+                f"Run output log started: {os.path.abspath(RUN_LOG_PATH)}\n"
+                f"Session ID: {session_id}"
+            )
+            main()
+        except KeyboardInterrupt:
+            print("\n[RUN INTERRUPTED BY USER]")
+        finally:
+            print(f"Run output log saved: {os.path.abspath(RUN_LOG_PATH)}")
+            sys.stdout = original_stdout
+            sys.stderr = original_stderr
+
+
 def build_serpentine_route(
     row_step_mils: float,
     column_vector_mils: tuple[float, float] | None,
     row_vector_mils: tuple[float, float] | None,
+    start_row_label: str = ROW_LABELS[0],
+    end_row_label: str = ROW_LABELS[-1],
 ) -> list[DieSite]:
     route = []
     previous_x = None
     previous_y = None
     use_vectors = column_vector_mils is not None and row_vector_mils is not None
+    start_row_index = ROW_LABELS.index(start_row_label)
+    end_row_index = ROW_LABELS.index(end_row_label)
 
-    for row_index, row_label in enumerate(ROW_LABELS):
+    for row_index in range(start_row_index, end_row_index + 1):
+        row_label = ROW_LABELS[row_index]
         columns = COLUMN_LABELS if row_index % 2 == 0 else list(reversed(COLUMN_LABELS))
         for column in columns:
             if use_vectors:
@@ -168,6 +336,160 @@ def format_elapsed(seconds: float) -> str:
     if hours:
         return f"{hours:d}h {minutes:02d}m {secs:02d}s"
     return f"{minutes:d}m {secs:02d}s"
+
+
+def normalize_row_label(value: str) -> str | None:
+    row_label = value.strip().upper()
+    if row_label in ROW_LABELS:
+        return row_label
+    return None
+
+
+def get_first_scan_site(start_row_label: str) -> tuple[str, int]:
+    row_index = ROW_LABELS.index(start_row_label)
+    columns = COLUMN_LABELS if row_index % 2 == 0 else list(reversed(COLUMN_LABELS))
+    return start_row_label, columns[0]
+
+
+def get_site_offset_from_a1(
+    row_label: str,
+    column: int,
+    column_vector_mils: tuple[float, float] | None,
+    row_vector_mils: tuple[float, float] | None,
+    row_step_mils: float,
+) -> tuple[float, float]:
+    row_index = ROW_LABELS.index(row_label)
+    column_offset = column - 1
+    if column_vector_mils is not None and row_vector_mils is not None:
+        return (
+            column_offset * column_vector_mils[0] + row_index * row_vector_mils[0],
+            column_offset * column_vector_mils[1] + row_index * row_vector_mils[1],
+        )
+    return column_offset * DIE_PITCH_MILS, row_index * row_step_mils
+
+
+def choose_scan_row_range() -> tuple[str, str]:
+    print("\nSelect Row Range:")
+    print("  Press ENTER for full wafer A-Q.")
+    start_input = input("Start row [A-Q] (Default=A): ").strip()
+    end_input = input("End row [A-Q] (Default=Q): ").strip()
+
+    start_row = normalize_row_label(start_input) if start_input else ROW_LABELS[0]
+    end_row = normalize_row_label(end_input) if end_input else ROW_LABELS[-1]
+    if start_row is None or end_row is None:
+        print("Invalid row range input; using full wafer A-Q.")
+        return ROW_LABELS[0], ROW_LABELS[-1]
+
+    if ROW_LABELS.index(start_row) > ROW_LABELS.index(end_row):
+        print(
+            f"Start row {start_row} is after end row {end_row}; "
+            "swapping the row range."
+        )
+        start_row, end_row = end_row, start_row
+
+    return start_row, end_row
+
+
+def parse_value_with_suffix(text: str, *, quantity: str) -> float:
+    value_text = text.strip().replace(" ", "")
+    match = re.fullmatch(r"([-+]?(?:\d+(?:\.\d*)?|\.\d+))([mun]?)([A-Za-z]*)", value_text)
+    if not match:
+        raise ValueError(f"Invalid {quantity} value {text!r}")
+
+    value = float(match.group(1))
+    prefix = match.group(2).lower()
+    unit = match.group(3).lower()
+    if quantity == "voltage":
+        if unit not in {"", "v"}:
+            raise ValueError(f"Invalid voltage unit in {text!r}; use V or mV.")
+        if prefix == "m":
+            return value / 1000.0
+        if prefix:
+            raise ValueError(f"Invalid voltage prefix in {text!r}; use V or mV.")
+        return value
+
+    if quantity == "current":
+        if unit not in {"", "a"}:
+            raise ValueError(f"Invalid current unit in {text!r}; use A, mA, or uA.")
+        if prefix == "u":
+            return value * 1e-6
+        if prefix == "m":
+            return value * 1e-3
+        if prefix == "n":
+            return value * 1e-9
+        return value
+
+    raise ValueError(f"Unsupported quantity {quantity!r}")
+
+
+def prompt_float_with_suffix(
+    prompt: str,
+    *,
+    default: float,
+    quantity: str,
+) -> float:
+    value = input(prompt).strip()
+    if not value:
+        return default
+    try:
+        return parse_value_with_suffix(value, quantity=quantity)
+    except ValueError as exc:
+        print(f"{exc}; using default {default:g}.")
+        return default
+
+
+def prompt_int(prompt: str, *, default: int, minimum: int = 1) -> int:
+    value = input(prompt).strip()
+    if not value:
+        return default
+    try:
+        return max(minimum, int(value))
+    except ValueError:
+        print(f"Invalid integer {value!r}; using default {default}.")
+        return default
+
+
+def create_custom_sweep_profile() -> None:
+    print("\nCreate New DC Sweep Test:")
+    raw_label = input("Test name (Default=Custom_IV): ").strip()
+    safe_label = re.sub(r"[^A-Za-z0-9_]+", "_", raw_label or "Custom_IV").strip("_")
+    if not safe_label:
+        safe_label = "Custom_IV"
+
+    direction = input("Direction [single/double] (Default=double): ").strip().lower()
+    sweep_mode = 1 if direction in {"s", "single", "1"} else 3
+    start_v = prompt_float_with_suffix(
+        "Start voltage (Default=0 V): ",
+        default=0.0,
+        quantity="voltage",
+    )
+    stop_v = prompt_float_with_suffix(
+        "Stop voltage (e.g. 500mV, 3V, -1V; Default=0.5 V): ",
+        default=0.5,
+        quantity="voltage",
+    )
+    steps = prompt_int("Number of steps (Default=201): ", default=201, minimum=2)
+    compliance_a = prompt_float_with_suffix(
+        "Current compliance (e.g. 100uA, 5mA; Default=100uA): ",
+        default=100e-6,
+        quantity="current",
+    )
+
+    RRAM_SWEEP_PROFILES["custom"] = {
+        "label": safe_label,
+        "mode": sweep_mode,
+        "start_v": start_v,
+        "stop_v": stop_v,
+        "steps": steps,
+        "compliance_a": compliance_a,
+    }
+    MEASUREMENT_MODE_NAMES["10"] = f"Custom: {safe_label}"
+    direction_label = "double" if sweep_mode in {3, 4} else "single"
+    print(
+        f" -> Created custom test {safe_label}: {direction_label}, linear, "
+        f"{start_v:g} V -> {stop_v:g} V, steps={steps}, "
+        f"compliance={compliance_a:g} A, power compliance=OFF"
+    )
 
 
 def _strip_status_codes(text: str) -> str:
@@ -256,8 +578,8 @@ def send_pat_command(cmd_string: str, **kwargs) -> ProberResponse:
     return send_netprobe_command(cmd_string, port=PAT_ENDPOINT_PORT, **kwargs)
 
 
-def query_prober_xy_mils() -> tuple[float, float]:
-    """Read the current compensated XY position in the P200L user coordinate frame."""
+def query_prober_xyz_mils() -> tuple[float, float, float]:
+    """Read the current compensated XYZ position in the P200L user coordinate frame."""
     response = send_prober_command(":PRB:POS:XYZ?")
     values = [
         float(x)
@@ -266,14 +588,84 @@ def query_prober_xy_mils() -> tuple[float, float]:
             response.data,
         )
     ]
-    if len(values) < 2:
+    if len(values) < 3:
         raise RuntimeError(
-            f"Could not parse XY position from :PRB:POS:XYZ? response {response.data!r}"
+            f"Could not parse XYZ position from :PRB:POS:XYZ? response {response.data!r}"
         )
-    return values[0], values[1]
+    return values[0], values[1], values[2]
 
 
-def capture_live_calibration_vectors() -> tuple[
+def query_prober_xy_mils() -> tuple[float, float]:
+    """Read the current compensated XY position in the P200L user coordinate frame."""
+    x_mil, y_mil, _ = query_prober_xyz_mils()
+    return x_mil, y_mil
+
+
+def verify_probe_is_raised(
+    touchdown_z_mil: float,
+    *,
+    context: str,
+) -> tuple[bool, float]:
+    """Confirm the probe has lifted enough before allowing lateral motion."""
+    _, _, current_z_mil = query_prober_xyz_mils()
+    lift_delta_mil = touchdown_z_mil - current_z_mil
+    print(
+        f"Probe-up verification ({context}): touchdown Z={touchdown_z_mil:.4f} mil, "
+        f"current Z={current_z_mil:.4f} mil, lift={lift_delta_mil:.4f} mil"
+    )
+    return lift_delta_mil >= PROBE_UP_MIN_DELTA_MIL, current_z_mil
+
+
+def raise_probe_or_abort(touchdown_z_mil: float, *, context: str) -> None:
+    """Raise the probe and abort before XY movement if Z did not move safely up."""
+    if touchdown_z_mil is None:
+        raise ProbeSafetyInterlock(
+            "PROBE-UP SAFETY INTERLOCK: touchdown Z is unknown, so the probe "
+            f"raise before {context} cannot be verified."
+        )
+    for attempt in range(1, PROBE_UP_RETRY_COUNT + 1):
+        print(f"Raising probe before {context} (attempt {attempt}/{PROBE_UP_RETRY_COUNT})...")
+        send_prober_command(":PRB:UP")
+        time.sleep(1.0)
+        is_safe, _ = verify_probe_is_raised(touchdown_z_mil, context=context)
+        if is_safe:
+            return
+
+    _, _, current_z_mil = query_prober_xyz_mils()
+    raise ProbeSafetyInterlock(
+        "PROBE-UP SAFETY INTERLOCK: probe did not lift far enough, so XY motion "
+        f"and all further automated motion are blocked before {context}. "
+        f"Touchdown Z={touchdown_z_mil:.4f} mil, "
+        f"current Z={current_z_mil:.4f} mil, required lift="
+        f"{PROBE_UP_MIN_DELTA_MIL:.4f} mil. Stop and inspect the prober manually."
+    )
+
+
+def require_probe_up_for_lateral_motion(context: str) -> None:
+    """Block any XY move unless the active touchdown Z proves the probe is raised."""
+    if ACTIVE_TOUCHDOWN_Z_MIL is None:
+        raise ProbeSafetyInterlock(
+            "PROBE-UP SAFETY INTERLOCK: touchdown Z is unknown, so XY motion "
+            f"was blocked before {context}."
+        )
+    is_safe, current_z_mil = verify_probe_is_raised(
+        ACTIVE_TOUCHDOWN_Z_MIL,
+        context=context,
+    )
+    if not is_safe:
+        raise ProbeSafetyInterlock(
+            "PROBE-UP SAFETY INTERLOCK: attempted lateral motion while the probe "
+            f"was not verified up before {context}. Touchdown Z="
+            f"{ACTIVE_TOUCHDOWN_Z_MIL:.4f} mil, current Z={current_z_mil:.4f} mil, "
+            f"required lift={PROBE_UP_MIN_DELTA_MIL:.4f} mil."
+        )
+
+
+def capture_live_calibration_vectors(
+    first_scan_row: str,
+    first_scan_column: int,
+    row_step_mils: float,
+) -> tuple[
     tuple[float, float],
     tuple[float, float],
     tuple[float, float],
@@ -318,13 +710,30 @@ def capture_live_calibration_vectors() -> tuple[
         f"({row_vector[0]:.6f}, {row_vector[1]:.6f}) mil/row"
     )
 
+    first_label = f"{first_scan_row}{first_scan_column:02d}"
     input(
-        "  -> Manually return to A01 center with needles safely touching, "
-        "then press ENTER to start the automated loop..."
+        f"  -> Manually move to the first die for this run ({first_label}) "
+        "with needles safely touching, then press ENTER to start the "
+        "automated loop..."
     )
-    run_a1_xy = query_prober_xy_mils()
+    run_first_xy = query_prober_xy_mils()
+    first_offset_x, first_offset_y = get_site_offset_from_a1(
+        first_scan_row,
+        first_scan_column,
+        column_vector,
+        row_vector,
+        row_step_mils,
+    )
+    run_a1_xy = (
+        run_first_xy[0] - first_offset_x,
+        run_first_xy[1] - first_offset_y,
+    )
     print(
-        f"     Current-run A01 anchor: X={run_a1_xy[0]:.4f}, "
+        f"     Current-run first die {first_label}: "
+        f"X={run_first_xy[0]:.4f}, Y={run_first_xy[1]:.4f} mil"
+    )
+    print(
+        f"     Inferred current-run A01 anchor: X={run_a1_xy[0]:.4f}, "
         f"Y={run_a1_xy[1]:.4f} mil"
     )
     send_prober_command(":JOY:DISABLE true")
@@ -419,55 +828,176 @@ def initialize_pattern_matching(template_path: str) -> None:
     print(f"Template taught successfully after probe-up transition: {template_path}")
 
 
-def correct_position_with_pattern() -> bool:
-    print("--- PERFORMING PATTERN CORRECTION ---")
-    measured = send_pat_command(":PAT:CORRECT?").data
-    print(f"Measured correction data: {measured or '<empty>'}")
+def correct_position_with_pattern(
+    max_attempts: int = PAT_CORRECTION_ATTEMPTS,
+) -> PatCorrectionResult:
+    """Apply PAT correction and verify the residual offset with a second image match."""
+    print("--- PERFORMING VERIFIED PATTERN CORRECTION ---")
+    cumulative_movement_mil = 0.0
+    result = PatCorrectionResult()
 
-    xerr_mm, yerr_mm, score, threshold = parse_pat_correction(measured)
-    if score < threshold:
-        print(
-            f"WARNING: Pattern score {score:.3f} is below threshold {threshold:.3f}; "
-            "skipping correction movement."
+    for attempt in range(1, max_attempts + 1):
+        result.attempts = attempt
+        print(f"PAT correction attempt {attempt}/{max_attempts}")
+        measured = send_pat_command(":PAT:CORRECT?").data
+        print(f"Measured correction data: {measured or '<empty>'}")
+
+        try:
+            xerr_mm, yerr_mm, score, threshold = parse_pat_correction(measured)
+        except ValueError as exc:
+            result.failure_reason = f"parse_error: {exc}"
+            print(f"WARNING: Could not parse PAT correction attempt: {exc}")
+            time.sleep(0.5)
+            continue
+        x_correction_mil = xerr_mm * MM_TO_MIL
+        y_correction_mil = yerr_mm * MM_TO_MIL
+        result.initial_x_mil = x_correction_mil
+        result.initial_y_mil = y_correction_mil
+        result.initial_score = score
+        result.initial_threshold = threshold
+        if score < threshold:
+            result.failure_reason = "score_below_threshold"
+            print(
+                f"WARNING: Pattern score {score:.3f} is below threshold "
+                f"{threshold:.3f}."
+            )
+            time.sleep(0.5)
+            continue
+
+        correction_magnitude_mil = float(
+            np.hypot(x_correction_mil, y_correction_mil)
         )
-        return False
+        if cumulative_movement_mil + correction_magnitude_mil > PAT_MAX_CORRECTION_MIL:
+            result.failure_reason = "movement_safety_limit"
+            print(
+                f"WARNING: Cumulative PAT movement would reach "
+                f"{cumulative_movement_mil + correction_magnitude_mil:.3f} mil, "
+                f"exceeding safety limit {PAT_MAX_CORRECTION_MIL:.3f} mil."
+            )
+            time.sleep(0.5)
+            continue
 
-    x_correction_mil = xerr_mm * MM_TO_MIL
-    y_correction_mil = yerr_mm * MM_TO_MIL
-    correction_magnitude_mil = float(np.hypot(x_correction_mil, y_correction_mil))
-    if correction_magnitude_mil > PAT_MAX_CORRECTION_MIL:
-        print(
-            f"WARNING: PAT correction magnitude {correction_magnitude_mil:.3f} mil "
-            f"exceeds safety limit {PAT_MAX_CORRECTION_MIL:.3f} mil; skipping movement."
+        require_probe_up_for_lateral_motion("PAT correction move")
+        send_prober_command(
+            f":PRB:MOV:XYRE {x_correction_mil:.4f} {y_correction_mil:.4f}"
         )
-        return False
+        cumulative_movement_mil += correction_magnitude_mil
+        result.applied_x_mil += x_correction_mil
+        result.applied_y_mil += y_correction_mil
+        time.sleep(0.8)
 
-    # Apply the exact offset returned by CORRECT? so there is no second image match.
-    send_prober_command(
-        f":PRB:MOV:XYRE {x_correction_mil:.4f} {y_correction_mil:.4f}"
-    )
+        verified = send_pat_command(":PAT:CORRECT?").data
+        print(f"Post-correction verification data: {verified or '<empty>'}")
+        try:
+            vxerr_mm, vyerr_mm, verify_score, verify_threshold = (
+                parse_pat_correction(verified)
+            )
+        except ValueError as exc:
+            result.failure_reason = f"verification_parse_error: {exc}"
+            print(f"WARNING: Could not parse PAT verification result: {exc}")
+            time.sleep(0.5)
+            continue
+        verify_x_mil = vxerr_mm * MM_TO_MIL
+        verify_y_mil = vyerr_mm * MM_TO_MIL
+        residual_magnitude_mil = float(np.hypot(verify_x_mil, verify_y_mil))
+        result.residual_x_mil = verify_x_mil
+        result.residual_y_mil = verify_y_mil
+        result.residual_magnitude_mil = residual_magnitude_mil
+        result.verify_score = verify_score
+        result.verify_threshold = verify_threshold
+
+        if (
+            verify_score >= verify_threshold
+            and residual_magnitude_mil <= PAT_VERIFY_MAX_RESIDUAL_MIL
+        ):
+            result.validated = True
+            result.failure_reason = ""
+            print(
+                "PAT correction verified: "
+                f"applied=({x_correction_mil:.4f}, {y_correction_mil:.4f}) mil, "
+                f"residual=({verify_x_mil:.4f}, {verify_y_mil:.4f}) mil, "
+                f"residual magnitude={residual_magnitude_mil:.4f} mil, "
+                f"score={verify_score:.3f}"
+            )
+            return result
+
+        result.failure_reason = "verification_failed"
+        print(
+            "WARNING: PAT verification failed: "
+            f"residual magnitude={residual_magnitude_mil:.3f} mil "
+            f"(limit={PAT_VERIFY_MAX_RESIDUAL_MIL:.3f}), "
+            f"score={verify_score:.3f}, threshold={verify_threshold:.3f}."
+        )
+        time.sleep(0.5)
+
+    print(f"WARNING: PAT correction failed after {max_attempts} attempts.")
+    return result
+
+
+def resolve_failed_row_anchor(row_label: str, die_label: str) -> str:
+    """Handle row-anchor PAT failure without pausing for manual recovery."""
+    action = ROW_ANCHOR_FAILURE_ACTION
+    if action not in {"continue_uncorrected", "skip", "abort"}:
+        print(
+            f"WARNING: Invalid P200L_ROW_ANCHOR_FAILURE_ACTION={action!r}; "
+            "using 'continue_uncorrected'."
+        )
+        action = "continue_uncorrected"
+
+    if action == "abort":
+        raise RuntimeError(
+            f"Automatic abort after row {row_label} anchor {die_label} "
+            "failed PAT verification."
+        )
+
+    if action == "skip":
+        print(
+            f"WARNING: Row {row_label} anchor {die_label} was not verified. "
+            "Automatic action: skip this row. "
+            "The probe will remain up while traversing that row."
+        )
+        return "skip"
 
     print(
-        "Validated PAT correction applied: "
-        f"X={xerr_mm:.6f} mm ({x_correction_mil:.4f} mil), "
-        f"Y={yerr_mm:.6f} mm ({y_correction_mil:.4f} mil), "
-        f"score={score:.3f}, threshold={threshold:.3f}"
+        f"WARNING: Row {row_label} anchor {die_label} was not verified. "
+        "Automatic action: continue measuring this row without PAT correction. "
+        "Data from this row will be marked as row-anchor uncorrected."
     )
-    return True
+    return "continue_uncorrected"
 
 
-def build_iv_voltage_axis(num_points: int) -> list[float]:
-    if IV_SWEEP_MODE in {3, 4} and num_points > IV_STEPS:
+def build_iv_voltage_axis(
+    num_points: int,
+    *,
+    sweep_mode: int = IV_SWEEP_MODE,
+    start_v: float = IV_START_V,
+    stop_v: float = IV_STOP_V,
+    steps: int = IV_STEPS,
+) -> list[float]:
+    if sweep_mode in {3, 4} and num_points > steps:
         forward_count = (num_points + 1) // 2
         reverse_count = num_points - forward_count
-        forward = np.linspace(IV_START_V, IV_STOP_V, forward_count)
-        reverse = np.linspace(IV_STOP_V, IV_START_V, reverse_count + 1)[1:]
+        forward = np.linspace(start_v, stop_v, forward_count)
+        reverse = np.linspace(stop_v, start_v, reverse_count + 1)[1:]
         return list(np.concatenate([forward, reverse]))
-    return list(np.linspace(IV_START_V, IV_STOP_V, num_points))
+    return list(np.linspace(start_v, stop_v, num_points))
 
 
-def execute_iv_sweep(b1500, file_prefix: str) -> None:
-    print(f"\n--- [B1500A]: Starting single-SMU execute_iv_sweep sequence for {file_prefix} ---")
+def execute_iv_sweep(
+    b1500,
+    file_prefix: str,
+    *,
+    sweep_label: str = "IV",
+    sweep_mode: int = IV_SWEEP_MODE,
+    start_v: float = IV_START_V,
+    stop_v: float = IV_STOP_V,
+    steps: int = IV_STEPS,
+    compliance_a: float = IV_COMPLIANCE_A,
+) -> None:
+    print(
+        f"\n--- [B1500A]: Starting {sweep_label} single-SMU sweep "
+        f"sequence for {file_prefix} ---"
+    )
     b1500.clear()
     time.sleep(0.1)
     b1500.write("*RST")
@@ -477,12 +1007,16 @@ def execute_iv_sweep(b1500, file_prefix: str) -> None:
     b1500.write(f"CN {SMU_A}")
     b1500.write("FMT 21")
     b1500.write(
-        f"WV {int(SMU_A)},{IV_SWEEP_MODE},0,{IV_START_V},{IV_STOP_V},"
-        f"{IV_STEPS},{IV_COMPLIANCE_A}"
+        f"WV {int(SMU_A)},{sweep_mode},0,{start_v},{stop_v},"
+        f"{steps},{compliance_a}"
     )
 
-    sweep_name = "double" if IV_SWEEP_MODE in {3, 4} else "single"
-    print(f"[B1500A]: Triggering {sweep_name} analog staircase sweep on SMU {SMU_A}...")
+    sweep_name = "double" if sweep_mode in {3, 4} else "single"
+    print(
+        f"[B1500A]: Triggering {sweep_label} {sweep_name} analog staircase "
+        f"sweep on SMU {SMU_A}: {start_v:g} V -> {stop_v:g} V, "
+        f"steps={steps}, compliance={compliance_a:g} A..."
+    )
     b1500.write("XE")
 
     start_wait = time.time()
@@ -500,7 +1034,7 @@ def execute_iv_sweep(b1500, file_prefix: str) -> None:
         print(f"[B1500A]: Hardware reports {num_points} data points loaded in output buffer.")
     except Exception as check_err:
         print(f" -> Buffer status check failed, using fallback. Error: {check_err}")
-        num_points = (2 * IV_STEPS - 1) if IV_SWEEP_MODE in {3, 4} else IV_STEPS
+        num_points = (2 * steps - 1) if sweep_mode in {3, 4} else steps
 
     if num_points == 0:
         print(" -> [B1500A Warning]: Buffer queue is empty.")
@@ -532,25 +1066,87 @@ def execute_iv_sweep(b1500, file_prefix: str) -> None:
 
     if currents and not voltages:
         print("[B1500A]: Remapping step voltages dynamically across index keys...")
-        voltages = build_iv_voltage_axis(len(currents))
+        voltages = build_iv_voltage_axis(
+            len(currents),
+            sweep_mode=sweep_mode,
+            start_v=start_v,
+            stop_v=stop_v,
+            steps=steps,
+        )
 
     n_points = min(len(voltages), len(currents))
     if n_points == 0:
         print(" -> [B1500A Error]: Data processing loop found empty measurement registers.")
         return
 
-    df = pd.DataFrame({"Voltage_V": voltages[:n_points], "Current_A": currents[:n_points]})
+    df = pd.DataFrame(
+        {
+            "Voltage_V": voltages[:n_points],
+            "Current_A": currents[:n_points],
+            "Sweep_Label": sweep_label,
+            "Sweep_Mode": sweep_mode,
+            "Compliance_A": compliance_a,
+        }
+    )
     df.to_csv(os.path.join(DATA_DIR, f"sweep_{file_prefix}.csv"), index=False)
 
     fig, ax = plt.subplots(figsize=(6, 4))
     ax.plot(df["Voltage_V"], df["Current_A"] * 1e6, marker="o", color="crimson")
-    ax.set_title(f"I-V Characteristic ({sweep_name} sweep, SMU{SMU_A}-GNDU) - {file_prefix}")
+    ax.set_title(
+        f"{sweep_label} I-V ({sweep_name} sweep, SMU{SMU_A}-GNDU) - "
+        f"{file_prefix}"
+    )
     ax.set_xlabel("Measured Voltage (V)")
     ax.set_ylabel("Measured Current (uA)")
     ax.grid(True, linestyle="--")
     fig.savefig(os.path.join(DATA_DIR, f"plot_{file_prefix}.png"), dpi=100, bbox_inches="tight")
     plt.close(fig)
     print(f" -> [SUCCESS]: Exported data files for location marker: {file_prefix}")
+
+
+def execute_rram_measurement_sequence(
+    b1500,
+    *,
+    mode: str,
+    file_prefix: str,
+    repeat_index: int,
+) -> None:
+    """Run the selected RRAM measurement plan at the current die."""
+    profile_keys_by_mode = {
+        "1": ["iv_sweep"],
+        "2": ["forming"],
+        "3": ["positive_iv", "negative_iv"],
+        "4": (
+            ["forming", "positive_iv", "negative_iv"]
+            if repeat_index == 1
+            else ["positive_iv", "negative_iv"]
+        ),
+        "5": ["vread"],
+        "6": ["forming_w"],
+        "7": ["positive_iv_w", "negative_iv_w"],
+        "8": (
+            ["forming_w", "positive_iv_w", "negative_iv_w"]
+            if repeat_index == 1
+            else ["positive_iv_w", "negative_iv_w"]
+        ),
+        "10": ["custom"],
+    }
+    profile_keys = profile_keys_by_mode.get(mode)
+    if profile_keys is None:
+        raise ValueError(f"Unsupported measurement mode {mode!r}")
+
+    for profile_key in profile_keys:
+        profile = RRAM_SWEEP_PROFILES[profile_key]
+        execute_iv_sweep(
+            b1500,
+            file_prefix=f"{profile['label']}_{file_prefix}",
+            sweep_label=profile["label"],
+            sweep_mode=profile["mode"],
+            start_v=profile["start_v"],
+            stop_v=profile["stop_v"],
+            steps=profile["steps"],
+            compliance_a=profile["compliance_a"],
+        )
 
 
 def execute_transient_sampling(b1500, file_prefix: str) -> None:
@@ -635,7 +1231,7 @@ def execute_transient_sampling(b1500, file_prefix: str) -> None:
     print(f" -> [SUCCESS]: Exported data files for {file_prefix}")
 
 
-def choose_runtime_options() -> tuple[str, float, str, bool, str, bool]:
+def choose_runtime_options() -> tuple[str, float, str, bool, str, bool, str, str, int]:
     global ACTIVE_PROBER_IP, DIE_PITCH_MILS, PAT_ROUTER_PORT, PAT_ENDPOINT_PORT
 
     print("\nSelect Move Geometry:")
@@ -645,6 +1241,8 @@ def choose_runtime_options() -> tuple[str, float, str, bool, str, bool]:
     geometry_mode = input("Choice [1, 2, or 3] (Default=1): ").strip()
     if geometry_mode not in {"1", "2", "3"}:
         geometry_mode = "1"
+
+    start_row_label, end_row_label = choose_scan_row_range()
 
     if geometry_mode in {"1", "2"}:
         row_step_mils = CAL_ROW_VECTOR[1]
@@ -677,11 +1275,33 @@ def choose_runtime_options() -> tuple[str, float, str, bool, str, bool]:
     use_absolute_row_anchors = row_anchor_input not in {"n", "no", "0", "false"}
 
     print("\nSelect Measurement Mode:")
-    print("  [1] DC I-V Sweep (MM 2)")
-    print("  [2] DC Transient Capacitance (MM 10)")
-    mode = input("Choice [1 or 2]: ").strip()
-    if mode not in {"1", "2"}:
+    print("  [1] I/V Sweep: 0 V -> 500 mV, double, 201 steps, 100 uA")
+    print("  [2] Forming only: 0 V -> 3 V, double, 201 steps, 800 uA")
+    print("  [3] PositiveIVdouble + NegativeIVdouble")
+    print("  [4] Forming + PositiveIVdouble + NegativeIVdouble")
+    print("  [5] Vread: 0 V -> 250 mV, single, 6 steps, 500 uA")
+    print("  [6] Forming - W: 0 V -> 2 V, double, 201 steps, 500 uA")
+    print("  [7] PositiveIVdouble - W + NegativeIVdouble - W")
+    print("  [8] Forming - W + Positive/Negative IV - W")
+    print("  [9] DC Transient Capacitance (MM 10)")
+    print("  [10] Create a new custom DC sweep test")
+    mode = input("Choice [1-10]: ").strip()
+    if mode not in MEASUREMENT_MODE_NAMES:
         mode = "1"
+    if mode == "10":
+        create_custom_sweep_profile()
+
+    repeat_input = input(
+        "How many measurement cycles per die? (Default=1): "
+    ).strip()
+    if repeat_input:
+        try:
+            measurement_repeats = max(1, int(repeat_input))
+        except ValueError:
+            print("Invalid repeat count; using 1 sweep per die.")
+            measurement_repeats = 1
+    else:
+        measurement_repeats = 1
 
     print("\nSelect PAT Correction Scope:")
     print("  [1] Correct only the first die of each row (recommended)")
@@ -711,8 +1331,7 @@ def choose_runtime_options() -> tuple[str, float, str, bool, str, bool]:
 
     if use_pattern_matching:
         pat_port_input = input(
-            f"Enter netProbe Router/Video TCP port for PAT commands (Default={PAT_ROUTER_PORT}; "
-            "do not use multicast 6668): "
+            f"Enter netProbe Router/Video TCP port for PAT commands (Default={PAT_ROUTER_PORT}): "
         ).strip()
         if pat_port_input:
             try:
@@ -723,12 +1342,35 @@ def choose_runtime_options() -> tuple[str, float, str, bool, str, bool]:
 
     print(f" -> Live Prober Pipeline Endpoint locked on: {ACTIVE_PROBER_IP}\n")
     print(f" -> Motion port: {PROBER_PORT}")
+    print(f" -> Measurement recipe: [{mode}] {MEASUREMENT_MODE_NAMES[mode]}")
+    print(f" -> Measurement repeats per die: {measurement_repeats}")
+    if mode != "9":
+        preview_profiles = {
+            "1": ["iv_sweep"],
+            "2": ["forming"],
+            "3": ["positive_iv", "negative_iv"],
+            "4": ["forming", "positive_iv", "negative_iv"],
+            "5": ["vread"],
+            "6": ["forming_w"],
+            "7": ["positive_iv_w", "negative_iv_w"],
+            "8": ["forming_w", "positive_iv_w", "negative_iv_w"],
+            "10": ["custom"],
+        }[mode]
+        for profile_key in preview_profiles:
+            profile = RRAM_SWEEP_PROFILES[profile_key]
+            direction = "double" if profile["mode"] in {3, 4} else "single"
+            print(
+                f" -> {profile['label']}: {direction}, linear, "
+                f"{profile['start_v']:g} V -> {profile['stop_v']:g} V, "
+                f"steps={profile['steps']}, compliance={profile['compliance_a']:g} A, "
+                "power compliance=OFF"
+            )
     if use_pattern_matching:
         print(f" -> PAT teach/correct enabled; preferred PAT/Video Router port: {PAT_ROUTER_PORT}\n")
         if correction_scope == "row_start":
             print(
                 " -> PAT correction scope: first die of each row only "
-                "(A01 is aligned manually)"
+                "(the first die of this run is aligned manually)"
             )
         else:
             print(" -> PAT correction scope: every die after movement")
@@ -739,9 +1381,19 @@ def choose_runtime_options() -> tuple[str, float, str, bool, str, bool]:
     else:
         print(" -> PAT teach/correct disabled; mechanical-only stepping mode\n")
     print(
-        f" -> Serpentine route: {len(ROW_LABELS)} rows x {len(COLUMN_LABELS)} columns "
-        f"= {len(ROW_LABELS) * len(COLUMN_LABELS)} dies"
+        f" -> Serpentine route: rows {start_row_label}-{end_row_label} "
+        f"({ROW_LABELS.index(end_row_label) - ROW_LABELS.index(start_row_label) + 1} rows) "
+        f"x {len(COLUMN_LABELS)} columns = "
+        f"{(ROW_LABELS.index(end_row_label) - ROW_LABELS.index(start_row_label) + 1) * len(COLUMN_LABELS)} dies"
     )
+    first_row, first_column = get_first_scan_site(start_row_label)
+    print(f" -> First die for this run: {first_row}{first_column:02d}")
+    print(f" -> Output data folder: {os.path.abspath(DATA_DIR)}")
+    if use_pattern_matching:
+        print(
+            " -> Automatic row-anchor failure action: "
+            f"{ROW_ANCHOR_FAILURE_ACTION}"
+        )
     if geometry_mode == "1":
         print(
             " -> Live calibrated relative-vector stepping selected\n"
@@ -775,10 +1427,15 @@ def choose_runtime_options() -> tuple[str, float, str, bool, str, bool]:
         reteach_each_row,
         geometry_mode,
         use_absolute_row_anchors,
+        start_row_label,
+        end_row_label,
+        measurement_repeats,
     )
 
 
 def main() -> None:
+    global ACTIVE_TOUCHDOWN_Z_MIL
+
     print("=" * 60)
     print("Automated Multi-Die Indexing & Parametric Test Loop")
     print("=" * 60)
@@ -790,8 +1447,13 @@ def main() -> None:
         reteach_each_row,
         geometry_mode,
         use_absolute_row_anchors,
+        start_row_label,
+        end_row_label,
+        measurement_repeats,
     ) = choose_runtime_options()
     use_pattern_matching = correction_scope != "disabled"
+    first_scan_row, first_scan_column = get_first_scan_site(start_row_label)
+    first_scan_label = f"{first_scan_row}{first_scan_column:02d}"
 
     rm = pyvisa.ResourceManager()
     try:
@@ -807,7 +1469,12 @@ def main() -> None:
     probe_is_up = False
     try:
         print("\n[STEP 1: INITIAL BENCH ALIGNMENT & MECHANICAL TOUCHDOWN]")
-        input("  -> Press ENTER once needles are safely contacting Die #1 manually to launch sequence...")
+        initial_touch_label = "A01" if geometry_mode == "1" else first_scan_label
+        input(
+            f"  -> Press ENTER once needles are safely contacting "
+            f"{initial_touch_label} manually "
+            "to launch sequence..."
+        )
 
         send_prober_command("*IDN?")
         send_prober_command(":JOY:DISABLE true")
@@ -817,15 +1484,41 @@ def main() -> None:
                 column_vector_mils,
                 row_vector_mils,
                 run_a1_xy,
-            ) = capture_live_calibration_vectors()
+            ) = capture_live_calibration_vectors(
+                first_scan_row,
+                first_scan_column,
+                row_step_mils,
+            )
             positioning_mode = "live_vectors"
         elif geometry_mode == "2":
             column_vector_mils, row_vector_mils = CAL_COLUMN_VECTOR, CAL_ROW_VECTOR
-            run_a1_xy = query_prober_xy_mils()
+            run_first_xy = query_prober_xy_mils()
+            first_offset_x, first_offset_y = get_site_offset_from_a1(
+                first_scan_row,
+                first_scan_column,
+                column_vector_mils,
+                row_vector_mils,
+                row_step_mils,
+            )
+            run_a1_xy = (
+                run_first_xy[0] - first_offset_x,
+                run_first_xy[1] - first_offset_y,
+            )
             positioning_mode = "saved_vectors"
         else:
             column_vector_mils, row_vector_mils = None, None
-            run_a1_xy = query_prober_xy_mils()
+            run_first_xy = query_prober_xy_mils()
+            first_offset_x, first_offset_y = get_site_offset_from_a1(
+                first_scan_row,
+                first_scan_column,
+                column_vector_mils,
+                row_vector_mils,
+                row_step_mils,
+            )
+            run_a1_xy = (
+                run_first_xy[0] - first_offset_x,
+                run_first_xy[1] - first_offset_y,
+            )
             positioning_mode = "nominal_pitch"
 
         if use_absolute_row_anchors:
@@ -837,14 +1530,32 @@ def main() -> None:
         else:
             positioning_mode += "_relative_only"
 
+        _, _, ACTIVE_TOUCHDOWN_Z_MIL = query_prober_xyz_mils()
+        print(
+            f"Touchdown Z safety reference recorded: "
+            f"{ACTIVE_TOUCHDOWN_Z_MIL:.4f} mil"
+        )
+        print(
+            f" -> XY motion will be blocked unless probe Z verifies at least "
+            f"{PROBE_UP_MIN_DELTA_MIL:.2f} mil above this touchdown reference."
+        )
+
         if use_pattern_matching:
             detect_pat_endpoint()
 
         current_dir = os.getcwd()
         template_path = os.path.join(current_dir, DATA_DIR, "RRAM_correct_template.png").replace("\\", "/")
-        route = build_serpentine_route(row_step_mils, column_vector_mils, row_vector_mils)
+        route = build_serpentine_route(
+            row_step_mils,
+            column_vector_mils,
+            row_vector_mils,
+            start_row_label,
+            end_row_label,
+        )
         run_start = time.time()
         timing_records = []
+        skipped_rows = set()
+        uncorrected_rows = set()
         timing_path = os.path.join(DATA_DIR, f"run_timing_{session_id}.csv")
         print(
             f"Run timer started at "
@@ -854,6 +1565,16 @@ def main() -> None:
         for site in route:
             site_start = time.time()
             die_label = f"{site.label}_{session_id}"
+            correction_attempted = False
+            correction_ok = None
+            correction_initial_ok = None
+            correction_result = None
+            recovery_action = ""
+            correction_failed_initially = False
+            row_anchor_uncorrected = site.row in uncorrected_rows
+            measurement_skipped = site.row in skipped_rows
+            repeat_elapsed_s = []
+            repeats_completed = 0
             print("\n" + "-" * 60)
             print(
                 f"EXECUTING RUN SEQUENCE: DIE {site.label} "
@@ -862,21 +1583,29 @@ def main() -> None:
             print("-" * 60)
 
             if site.index > 1:
-                send_prober_command(":PRB:UP")
-                # send_prober_command(":PRB:MOV:ZRE -19.685")
-                probe_is_up = True
-                time.sleep(2.0)
+                if not probe_is_up:
+                    raise_probe_or_abort(
+                        ACTIVE_TOUCHDOWN_Z_MIL,
+                        context=f"moving to {site.label}",
+                    )
+                    probe_is_up = True
+                    time.sleep(2.0)
 
                 previous_site = route[site.index - 2]
                 if (
                     use_pattern_matching
-                    and previous_site.row == ROW_LABELS[0]
-                    and previous_site.column == COLUMN_LABELS[0]
+                    and previous_site.index == 1
                 ):
-                    print("Teaching first row template after A01 measurement and probe-up...")
+                    print(
+                        f"Teaching first row template after {previous_site.label} "
+                        "measurement and probe-up..."
+                    )
                     initialize_pattern_matching(template_path)
 
                 if use_absolute_row_anchors and site.starts_row:
+                    require_probe_up_for_lateral_motion(
+                        f"absolute row-anchor move to {site.label}"
+                    )
                     target_x = run_a1_xy[0] + float(site.calibrated_x_from_a1_mils)
                     target_y = run_a1_xy[1] + float(site.calibrated_y_from_a1_mils)
                     print(
@@ -892,6 +1621,9 @@ def main() -> None:
                         f"dx={site.dx_mils:.4f} mil, "
                         f"dy={site.dy_mils:.4f} mil"
                     )
+                    require_probe_up_for_lateral_motion(
+                        f"relative vector move to {site.label}"
+                    )
                     send_prober_command(
                         f":PRB:MOV:XYRE {site.dx_mils:.4f} {site.dy_mils:.4f}"
                     )
@@ -900,59 +1632,117 @@ def main() -> None:
                         f"Moving from previous die to {site.label}: "
                         f"dx={site.dx_mils:.4f} mil, dy={site.dy_mils:.4f} mil"
                     )
+                    require_probe_up_for_lateral_motion(
+                        f"nominal relative move to {site.label}"
+                    )
                     send_prober_command(
                         f":PRB:MOV:XYRE {site.dx_mils:.4f} {site.dy_mils:.4f}"
                     )
                 time.sleep(1.2)
 
-                should_correct = use_pattern_matching and (
+                should_correct = not measurement_skipped and use_pattern_matching and (
                     correction_scope == "every_die" or site.starts_row
                 )
-                correction_attempted = False
-                correction_ok = True
                 if should_correct:
                     correction_attempted = True
-                    correction_ok = correct_position_with_pattern()
+                    correction_result = correct_position_with_pattern()
+                    correction_initial_ok = correction_result.validated
+                    correction_ok = correction_result.validated
+                    if site.starts_row and not correction_ok:
+                        correction_failed_initially = True
+                        recovery_action = resolve_failed_row_anchor(
+                            site.row,
+                            site.label,
+                        )
+                        if recovery_action == "corrected":
+                            correction_ok = True
+                        elif recovery_action == "continue_uncorrected":
+                            uncorrected_rows.add(site.row)
+                            row_anchor_uncorrected = True
+                            correction_ok = False
+                        elif recovery_action == "skip":
+                            skipped_rows.add(site.row)
+                            uncorrected_rows.add(site.row)
+                            row_anchor_uncorrected = True
+                            measurement_skipped = True
                 elif use_pattern_matching:
-                    print(
-                        "PAT correction skipped inside this row; "
-                        "using the selected relative die-step geometry."
-                    )
+                    if measurement_skipped:
+                        print(
+                            f"Row {site.row} is marked skipped; moving with the probe up "
+                            "to preserve the route."
+                        )
+                    else:
+                        print(
+                            "PAT correction skipped inside this row; "
+                            "using the selected relative die-step geometry."
+                        )
                 else:
                     print("PAT correction disabled; using mechanical index position only.")
 
                 if (
                     use_pattern_matching
                     and reteach_each_row
-                    and correction_ok
+                    and correction_ok is True
+                    and not correction_failed_initially
                     and site.starts_row
-                    and site.row != ROW_LABELS[0]
+                    and site.row != start_row_label
                 ):
                     print(f"Teaching new row template at row {site.row} start die {site.label}...")
                     initialize_pattern_matching(template_path)
                 elif (
                     use_pattern_matching
                     and reteach_each_row
-                    and not correction_ok
+                    and correction_failed_initially
                     and site.starts_row
-                    and site.row != ROW_LABELS[0]
+                    and site.row != start_row_label
                 ):
                     print(
-                        f"WARNING: Row {site.row} reteach skipped because correction "
-                        f"at {site.label} was not validated."
+                        f"WARNING: Row {site.row} reteach suppressed because its initial "
+                        f"anchor match at {site.label} failed."
                     )
 
-                send_prober_command(":PRB:DN")
-                # send_prober_command(":PRB:MOV:ZRE 19.685")
-                probe_is_up = False
-                time.sleep(1.5)
+                if not measurement_skipped:
+                    send_prober_command(":PRB:DN")
+                    # send_prober_command(":PRB:MOV:ZRE 19.685")
+                    probe_is_up = False
+                    time.sleep(1.5)
 
-            print(f"4. Triggering test mode {mode}...")
-            if mode == "1":
-                execute_iv_sweep(b1500, file_prefix=f"IV_{die_label}")
+            if measurement_skipped:
+                print(
+                    f"Measurement skipped for {site.label} because row {site.row} "
+                    "was rejected at its PAT anchor."
+                )
             else:
-                execute_transient_sampling(b1500, file_prefix=f"Cap_{die_label}")
-            time.sleep(0.5)
+                print(
+                    f"4. Triggering test mode {mode} "
+                    f"({measurement_repeats} sweep(s) on this die)..."
+                )
+                for repeat_index in range(1, measurement_repeats + 1):
+                    repeat_start = time.time()
+                    repeat_suffix = (
+                        f"_r{repeat_index:02d}"
+                        if measurement_repeats > 1
+                        else ""
+                    )
+                    print(
+                        f"   -> Measurement repeat "
+                        f"{repeat_index}/{measurement_repeats}"
+                    )
+                    if mode == "9":
+                        execute_transient_sampling(
+                            b1500,
+                            file_prefix=f"Cap_{die_label}{repeat_suffix}",
+                        )
+                    else:
+                        execute_rram_measurement_sequence(
+                            b1500,
+                            mode=mode,
+                            file_prefix=f"{die_label}{repeat_suffix}",
+                            repeat_index=repeat_index,
+                        )
+                    repeats_completed += 1
+                    repeat_elapsed_s.append(round(time.time() - repeat_start, 3))
+                    time.sleep(0.5)
 
             site_end = time.time()
             site_elapsed_s = site_end - site_start
@@ -963,10 +1753,65 @@ def main() -> None:
                     "Index": site.index,
                     "Row": site.row,
                     "Column": site.column,
+                    "Scan_Start_Row": start_row_label,
+                    "Scan_End_Row": end_row_label,
+                    "Measurement_Mode": mode,
                     "Positioning_Mode": positioning_mode,
                     "PAT_Correction_Scope": correction_scope,
-                    "PAT_Correction_Attempted": correction_attempted if site.index > 1 else False,
-                    "PAT_Correction_Validated": correction_ok if site.index > 1 and correction_attempted else None,
+                    "PAT_Correction_Attempted": correction_attempted,
+                    "PAT_Correction_Validated": correction_ok,
+                    "PAT_Initial_Correction_Validated": correction_initial_ok,
+                    "PAT_Recovery_Action": recovery_action,
+                    "PAT_Attempts": (
+                        correction_result.attempts if correction_result else None
+                    ),
+                    "PAT_Initial_X_mil": (
+                        correction_result.initial_x_mil if correction_result else None
+                    ),
+                    "PAT_Initial_Y_mil": (
+                        correction_result.initial_y_mil if correction_result else None
+                    ),
+                    "PAT_Initial_Score": (
+                        correction_result.initial_score if correction_result else None
+                    ),
+                    "PAT_Initial_Threshold": (
+                        correction_result.initial_threshold
+                        if correction_result
+                        else None
+                    ),
+                    "PAT_Applied_X_mil": (
+                        correction_result.applied_x_mil if correction_result else None
+                    ),
+                    "PAT_Applied_Y_mil": (
+                        correction_result.applied_y_mil if correction_result else None
+                    ),
+                    "PAT_Residual_X_mil": (
+                        correction_result.residual_x_mil if correction_result else None
+                    ),
+                    "PAT_Residual_Y_mil": (
+                        correction_result.residual_y_mil if correction_result else None
+                    ),
+                    "PAT_Residual_Magnitude_mil": (
+                        correction_result.residual_magnitude_mil
+                        if correction_result
+                        else None
+                    ),
+                    "PAT_Verify_Score": (
+                        correction_result.verify_score if correction_result else None
+                    ),
+                    "PAT_Verify_Threshold": (
+                        correction_result.verify_threshold if correction_result else None
+                    ),
+                    "PAT_Failure_Reason": (
+                        correction_result.failure_reason if correction_result else ""
+                    ),
+                    "Row_Anchor_Uncorrected": row_anchor_uncorrected,
+                    "Measurement_Skipped": measurement_skipped,
+                    "Measurement_Repeats_Requested": measurement_repeats,
+                    "Measurement_Repeats_Completed": repeats_completed,
+                    "Measurement_Repeat_Elapsed_s": ";".join(
+                        str(value) for value in repeat_elapsed_s
+                    ),
                     "Calibrated_X_From_A1_mil": site.calibrated_x_from_a1_mils,
                     "Calibrated_Y_From_A1_mil": site.calibrated_y_from_a1_mils,
                     "Start_Time": datetime.datetime.fromtimestamp(site_start).strftime("%Y-%m-%d %H:%M:%S"),
@@ -985,19 +1830,41 @@ def main() -> None:
                 f"estimated remaining {format_elapsed(eta_s)}"
             )
 
-        print("\nAll serpentine chip locations tested successfully!")
+        if skipped_rows:
+            print(
+                "\nSerpentine run completed with skipped rows: "
+                + ", ".join(sorted(skipped_rows))
+            )
+        else:
+            print("\nAll serpentine chip locations tested successfully!")
+        if uncorrected_rows:
+            print(
+                "Rows measured without verified PAT row anchor: "
+                + ", ".join(sorted(uncorrected_rows))
+            )
         total_elapsed_s = time.time() - run_start
         print(f"Timing report saved: {timing_path}")
         print(f"Total run time: {format_elapsed(total_elapsed_s)} ({total_elapsed_s:.1f} s)")
-        send_prober_command(":PRB:UP")
-        # send_prober_command(":PRB:MOV:ZRE -19.685")
-        probe_is_up = True
+        if not probe_is_up:
+            raise_probe_or_abort(
+                ACTIVE_TOUCHDOWN_Z_MIL,
+                context="final cleanup raise",
+            )
+            probe_is_up = True
 
     except Exception as runtime_fault:
         print(f"\n[EXECUTION ABORTED]: {runtime_fault}")
-        if not probe_is_up:
+        if isinstance(runtime_fault, ProbeSafetyInterlock):
+            print(
+                "SAFETY STOP: probe-up was not verified. No further automated "
+                "prober motion will be attempted. Inspect and recover manually."
+            )
+        elif not probe_is_up:
             try:
-                send_prober_command(":PRB:MOV:ZRE -19.685", require_success=False)
+                raise_probe_or_abort(
+                    ACTIVE_TOUCHDOWN_Z_MIL,
+                    context="runtime fault cleanup",
+                )
                 probe_is_up = True
                 print("Probe raised after runtime fault.")
             except Exception as probe_fault:
@@ -1015,4 +1882,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    run_with_output_log()
